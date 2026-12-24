@@ -90,6 +90,8 @@ namespace webvm
       bool can_remove_triangle(FH fh);
       bool remove_triangle(FH fh);
       FH merge(const std::vector<FH>& region, FaceKind kind, std::string& reason);
+      VH insert_vertex(HE he, double s);
+      FH connect(HE a, HE b);
 
       // Geometry
       void update_geometry();
@@ -119,6 +121,7 @@ namespace webvm
       HE halfedge(int id) { return HE(&_halfedges, id); }
       HE add_halfedge();
       EH add_edge(HE he, HE hep);
+      FH add_face(FaceKind kind);
 
       void erase(VH vh) { vh->erased = true; _erased_vertices++; }
       void erase(FH fh) { fh->erased = true; _erased_faces++; }
@@ -156,6 +159,16 @@ namespace webvm
   }
 
   template<typename Property>
+  FaceHandle<Property> Mesh<Property>::add_face(FaceKind kind)
+  {
+    _faces.emplace_back();
+    _faces.back().id = static_cast<int>(_faces.size()) - 1;
+    _faces.back().uid = _next_uid++;
+    _faces.back().kind = kind;
+    return face(_faces.back().id);
+  }
+
+  template<typename Property>
   void Mesh<Property>::erase(EH eh)
   {
     HE he = eh->he(), hep = he->pair();
@@ -184,11 +197,8 @@ namespace webvm
       const int n = static_cast<int>(polygon.size());
       if (n < 3)
         throw std::invalid_argument("A cell needs at least three vertices.");
-      _faces.emplace_back();
-      _faces.back().id = static_cast<int>(_faces.size()) - 1;
-      _faces.back().uid = _next_uid++;
-      _faces.back().nsides = n;
-      FH fh = face(_faces.back().id);
+      FH fh = add_face(FaceKind::Cell);
+      fh->nsides = n;
       HE first, last;
       for (int k = 0; k < n; k++)
       {
@@ -237,11 +247,7 @@ namespace webvm
     }
     if (!outline.empty())
     {
-      _faces.emplace_back();
-      _faces.back().id = static_cast<int>(_faces.size()) - 1;
-      _faces.back().uid = _next_uid++;
-      _faces.back().kind = FaceKind::Outside;
-      FH outside = face(_faces.back().id);
+      FH outside = add_face(FaceKind::Outside);
       for (const auto& entry : outline)
       {
         HE he = halfedge(entry.second);
@@ -528,9 +534,10 @@ namespace webvm
   // ----------------------------------------------------------------- merging
 
   //! Join several faces into one by removing every edge between them.
-  /*! Used both for ablation (the result is a wound) and for fusing two cells
-   *  (the result is a cell). It replaces AJM's remove_edge, which failed if
-   *  the same face lay on both sides of the edge.
+  /*! Used both for ablation (the result is a wound) and for fusing cells (the
+   *  result is a cell). It replaces AJM's remove_edge, which failed if the
+   *  same face lay on both sides of the edge. If the kind is Outside, the
+   *  region must contain the outside, and the rest of it is cut away.
    *
    *  Nothing changes unless the merged face would be a simple patch, i.e. it
    *  is in one piece, does not enclose other cells and does not wrap around a
@@ -543,7 +550,7 @@ namespace webvm
     std::set<int> inside;
     for (FH fh : region)
     {
-      if (!fh.valid() || fh->erased || fh->is_outside())
+      if (!fh.valid() || fh->erased || (fh->is_outside() && kind != FaceKind::Outside))
       {
         reason = "The selection contains something that is not part of the tissue.";
         return FH();
@@ -589,7 +596,8 @@ namespace webvm
                       + static_cast<int>(inside.size());
     if (loop.size() != margin.size() || margin_vertices.size() != loop.size() || euler != 1)
     {
-      reason = "The selection must be one patch that does not cut other cells loose.";
+      reason = kind == FaceKind::Outside ? "This would cut the tissue into separate pieces."
+                                         : "The selection must be one patch that does not cut other cells loose.";
       return FH();
     }
     int corners_left = 0;
@@ -607,7 +615,9 @@ namespace webvm
         corners_lost[h->pair()->face().idx()]++;
       outline = outline || on_outline(h->from());
     }
-    if (loop.size() < 3 || (corners_left < 3 && !outline))
+    if (kind == FaceKind::Outside)
+      corners_lost.clear();                           // the cells that remain there are at the outline now, where the rule does not hold
+    else if (loop.size() < 3 || (corners_left < 3 && !outline))
     {
       reason = "The merged region would touch fewer than three cells.";
       return FH();
@@ -642,6 +652,79 @@ namespace webvm
 
     update_geometry(keep);
     return keep;
+  }
+
+  // --------------------------------------------------------------- splitting
+
+  //! Put a new vertex on an edge, at a fraction s of the way along a half-edge.
+  /*! The half-edge then ends at the new vertex. Its successor goes on to the old end. */
+  template<typename Property>
+  VertexHandle<Property> Mesh<Property>::insert_vertex(HE he, double s)
+  {
+    HE hep = he->pair();
+    VH a = he->from(), b = he->to();
+    const Vec r = _box.wrap(a->r + s*_box.min_image(b->r - a->r));
+    _vertices.emplace_back();
+    _vertices.back().id = static_cast<int>(_vertices.size()) - 1;
+    _vertices.back().r = r;
+    VH m = vertex(_vertices.back().id);
+
+    HE on = add_halfedge(), back = add_halfedge();      // m to b and b to m
+    on->from() = back->to() = m;
+    on->to() = back->from() = b;
+    on->face() = he->face();
+    back->face() = hep->face();
+    link(on, he->next());
+    link(he, on);
+    link(hep->prev(), back);
+    link(back, hep);
+    he->to() = hep->from() = m;
+    m->he() = on;
+    b->he() = back;
+    add_edge(on, back);
+    he->face()->nsides++;
+    hep->face()->nsides++;
+    measure(he->edge());
+    measure(on->edge());
+    return m;
+  }
+
+  //! Split a face by a new edge between the starting points of two of its half-edges.
+  /*! The new face takes the half-edges from a up to the one before b. It is of
+   *  the same kind, and its he() is the new edge. Invalid if the two points
+   *  are joined already.
+   */
+  template<typename Property>
+  FaceHandle<Property> Mesh<Property>::connect(HE a, HE b)
+  {
+    FH old = a->face();
+    if (b->face() != old || a == b || a->next() == b || b->next() == a)
+      return FH();
+    HE before_a = a->prev(), before_b = b->prev();
+    HE close = add_halfedge(), rest = add_halfedge();
+    close->from() = rest->to() = b->from();
+    close->to() = rest->from() = a->from();
+    link(before_b, close);
+    link(close, a);
+    link(before_a, rest);
+    link(rest, b);
+    add_edge(close, rest);
+
+    FH fresh = add_face(old->kind);
+    fresh->he() = close;
+    old->he() = rest;
+    rest->face() = old;
+    HE he = close;
+    do
+    {
+      he->face() = fresh;
+      he = he->next();
+    } while (he != close);
+    fresh->nsides = count_sides(fresh);
+    old->nsides = count_sides(old);
+    update_geometry(fresh);
+    update_geometry(old);
+    return fresh;
   }
 
   // ---------------------------------------------------------------- geometry

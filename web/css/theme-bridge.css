@@ -1,0 +1,44 @@
+:root {
+  color-scheme: light;
+
+  --nav-rail-width: 88px;
+  --panel-width: 312px;
+  --sidebar-expanded-width: calc(var(--nav-rail-width) + var(--panel-width));
+  --drawer-width: clamp(320px, 32vw, 440px);
+  --resize-handle-width: 6px;
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-2);
+  --color-border: var(--border);
+  --color-text: var(--fg-1);
+  --color-text-muted: var(--fg-2);
+  --color-accent: var(--ember);
+  --color-accent-strong: var(--ember-2);
+  --color-accent-soft: var(--ember-bg);
+  --color-canvas-bg: var(--paper);
+  --color-grid: var(--grid-line);
+  --color-grid-strong: color-mix(in srgb, var(--fg-2) 48%, transparent);
+  --color-bond: color-mix(in srgb, var(--fg-1) 28%, transparent);
+  --color-director: var(--fg-1);
+  --color-velocity: var(--ember-2);
+  --color-selection: var(--warn);
+  --color-particle-stroke: var(--surface-raised);
+  --color-code-bg: var(--paper-3);
+  --color-overlay: color-mix(in srgb, var(--surface-raised) 86%, transparent);
+  --color-success: var(--ok);
+  --color-success-bg: var(--ok-bg);
+  --color-warning: var(--warn);
+  --color-warning-bg: var(--warn-bg);
+  --shadow: var(--shadow-2);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@media (max-width: 700px) {
+  :root {
+    --drawer-width: calc(100vw - var(--nav-rail-width));
+  }
+}

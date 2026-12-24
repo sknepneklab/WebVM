@@ -131,3 +131,35 @@ TEST("how far cells move does not depend much on the length at which junctions f
   std::printf("  mean square displacement %.3f for flips at 0.03, %.3f for flips at 0.015\n", msd[0], msd[1]);
   CHECK(msd[1] > 0.6*msd[0] && msd[1] < 1.4*msd[0]);
 }
+
+TEST("strong noise does not stop a run that has a suitable time step")
+{
+  for (double p0 : {3.4, 4.0})
+  {
+    Simulation sim;
+    TissueSpec spec;
+    spec.cells = 100;
+    sim.create_periodic(spec, 1);
+    sim.set_target(0, 1.0, p0);
+    sim.integrator().dt = 0.02;
+    sim.integrator().temperature = 0.03;
+    CHECK(sim.run(20000) == 20000);
+    CHECK(sim.message().empty());
+    CHECK_VALID(sim);
+  }
+}
+
+TEST("noise that is too strong for the time step is refused before anything moves")
+{
+  Simulation sim;
+  TissueSpec spec;
+  spec.cells = 100;
+  sim.create_periodic(spec, 1);
+  const Vec before = sim.tissue().vertex(5)->r;
+  sim.integrator().temperature = 1.0;
+  CHECK(sim.run(10) == 0);
+  CHECK(sim.message().find("noise") != std::string::npos);
+  CHECK((sim.tissue().vertex(5)->r - before).len() == 0.0);
+  sim.integrator().temperature = 0.01;
+  CHECK(sim.run(10) == 10);
+}

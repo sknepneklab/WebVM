@@ -1,23 +1,44 @@
 #!/bin/bash
 # Builds the engine natively and for WebAssembly, runs the same tests in both,
-# and checks that the two end a run in the same state.
+# and checks that the two end a run in the same state. The two versions are
+# built and tested at the same time.
 #
 # Needs CMake, a C++17 compiler, and Emscripten (source emsdk_env.sh first).
 
 set -euo pipefail
 cd "$(dirname "$0")/.."
-jobs=${JOBS:-8}
+jobs=$(( (${JOBS:-8} + 1) / 2 ))          # for each of the two
 
-cmake -S . -B build > /dev/null
-cmake --build build -j "$jobs"
-ctest --test-dir build -j "$jobs" --output-on-failure
+logs=$(mktemp -d "${TMPDIR:-/tmp}/webvm.XXXXXX")
+trap 'rm -r "$logs"' EXIT
 
-emcmake cmake -S . -B build-wasm > /dev/null
-cmake --build build-wasm -j "$jobs"
-ctest --test-dir build-wasm -j "$jobs" --output-on-failure
+native() {
+  cmake -S . -B build > /dev/null &&
+  cmake --build build -j "$jobs" &&
+  ctest --test-dir build -j "$jobs" --output-on-failure
+}
 
-cases=$(mktemp -d "${TMPDIR:-/tmp}/webvm.XXXXXX")
-trap 'rm -r "$cases"' EXIT
-./build/export_case periodic 200 1 1 1000 webvm "$cases/periodic.json"
-./build/export_case open 200 2 1 1000 webvm "$cases/open.json"
-node engine/tests/test_module.mjs build-wasm/webvm.mjs "$cases/periodic.json" "$cases/open.json"
+web() {
+  emcmake cmake -S . -B build-wasm > /dev/null &&
+  cmake --build build-wasm -j "$jobs" &&
+  ctest --test-dir build-wasm -j "$jobs" --output-on-failure
+}
+
+native > "$logs/native.txt" 2>&1 & native_job=$!
+web > "$logs/web.txt" 2>&1 & web_job=$!
+failed=0
+wait "$native_job" || failed=1
+echo "== native"; cat "$logs/native.txt"
+wait "$web_job" || failed=1
+echo "== WebAssembly"; cat "$logs/web.txt"
+[ "$failed" = 0 ] || { echo "Some tests failed."; exit 1; }
+
+./build/export_case periodic 200 1 1 1000 webvm "$logs/periodic.json"
+./build/export_case open 200 2 1 1000 webvm "$logs/open.json"
+node engine/tests/test_module.mjs build-wasm/webvm.mjs "$logs/periodic.json" "$logs/open.json"
+
+# The page has its own copy of the module.
+for file in webvm.mjs webvm.wasm; do
+  cmp "build-wasm/$file" "web/engine/$file" || { echo "web/engine is out of date. Run tools/build_web.sh"; exit 1; }
+done
+echo "all checks passed"

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Vertex Model Explorer</title>
+    <meta name="description" content="Interactive simulations of tissue mechanics with the vertex model.">
+    <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml">
+    <!-- Colours and type are copied from WebABP, so the two pages look alike. -->
+    <link rel="stylesheet" href="./css/colors_and_type.css">
+    <link rel="stylesheet" href="./css/theme-bridge.css">
+    <link rel="stylesheet" href="./css/shell.css">
+    <link rel="stylesheet" href="./css/app.css">
+    <script>
+      try {
+        const saved = localStorage.getItem("vertexModelExplorer.theme");
+        const dark = saved ? saved === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      } catch { document.documentElement.dataset.theme = "light"; }
+    </script>
+  </head>
+  <body>
+    <div class="shell app-shell sidebar-expanded" id="app">
+      <header class="topbar">
+        <div class="topbar__brand">
+          <div>
+            <h1 id="appTitle">Vertex Model Explorer</h1>
+            <p id="appSubtitle">Interactive simulations of tissue mechanics</p>
+          </div>
+        </div>
+        <div class="topbar__controls">
+          <label class="field">
+            <span>Example</span>
+            <select id="exampleSelect"></select>
+          </label>
+          <button id="snapshotBtn" class="button button--icon" aria-label="Save picture" title="Save picture"></button>
+          <button id="themeToggleBtn" class="button button--icon" aria-label="Switch between light and dark" title="Switch between light and dark"></button>
+          <button id="runPauseBtn" class="button button--primary button--with-icon" title="Run or pause (space)"></button>
+          <button id="stepBtn" class="button button--with-icon" title="Advance by one frame (.)"></button>
+          <button id="resetBtn" class="button button--with-icon" title="Start again from the same tissue"></button>
+        </div>
+      </header>
+
+      <div class="workspace">
+        <nav class="nav-rail" id="tabNav" aria-label="Panels" role="tablist"></nav>
+
+        <aside class="side-panel" id="sidePanel" aria-labelledby="sidePanelTitle">
+          <div class="panel-header"><h2 id="sidePanelTitle"></h2></div>
+          <div class="panel-body" id="sidePanelBody" role="tabpanel"></div>
+        </aside>
+
+        <div class="resize-handle" id="resizeHandle" role="separator" aria-orientation="vertical" aria-label="Resize side panel" tabindex="0"></div>
+
+        <main class="stage viewer" id="stage">
+          <canvas id="tissueCanvas" class="stage__canvas"></canvas>
+          <canvas id="overlayCanvas" class="stage__canvas stage__canvas--top" tabindex="0" role="img" aria-label="Picture of the tissue"></canvas>
+          <div class="stage__overlay">
+            <div class="stage__corner" id="legends"></div>
+            <div class="viewer-controls">
+              <span id="zoomLabel" class="selection-label">100%</span>
+              <button id="recenterViewBtn" class="button button--icon viewer-control" aria-label="Show the whole tissue" title="Show the whole tissue (0)"></button>
+            </div>
+          </div>
+          <div id="toolbar" class="toolbar" role="toolbar" aria-label="Tools" aria-orientation="vertical" hidden></div>
+          <div class="stage__cards">
+            <div id="caption" class="caption" role="status" hidden></div>
+            <div class="stage__status" id="inspector"></div>
+            <div id="graphCard" class="graph-card" hidden></div>
+          </div>
+          <div id="notice" class="notice" role="alert" hidden></div>
+          <div id="hoverCard" class="hover-card" hidden></div>
+        </main>
+
+        <aside class="panel-drawer" id="panelDrawer" aria-labelledby="drawerTitle" hidden>
+          <div class="drawer-header">
+            <h2 id="drawerTitle"></h2>
+            <button id="drawerCloseBtn" class="button drawer-close">Close</button>
+          </div>
+          <div class="drawer-body" id="drawerBody" role="tabpanel"></div>
+        </aside>
+      </div>
+
+      <footer class="statusbar" id="statusbar"></footer>
+    </div>
+    <script type="module" src="./js/main.js"></script>
+  </body>
+</html>

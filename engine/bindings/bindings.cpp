@@ -9,6 +9,8 @@
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
 
+#include <algorithm>
+#include <cmath>
 #include <functional>
 #include <string>
 #include <vector>
@@ -133,12 +135,86 @@ namespace
       }
 
       std::string ablate_junction(int id) { return cut([&] { return _sim.ablate_junction(id); }); }
-      std::string ablate_cells(val ids)
+      std::string ablate_cells(val ids) { return cut([&] { return _sim.ablate_cells(list(ids)); }); }
+      std::string remove_cells(val ids) { return cut([&] { return _sim.remove_cells(list(ids)); }); }
+      std::string fuse_cells(val ids) { return cut([&] { return _sim.fuse_cells(list(ids)); }); }
+      std::string fuse_across(int junction) { return cut([&] { return _sim.fuse_across(junction); }); }
+      std::string divide_cells(val ids, bool grow) { return cut([&] { return _sim.divide_cells(list(ids), grow); }); }
+      //! Along the line through (x, y) in the direction (dx, dy).
+      std::string divide_cell_along(int id, double x, double y, double dx, double dy, bool grow)
       {
-        const auto cells = emscripten::convertJSArrayToNumberVector<int>(ids);
-        return cut([&] { return _sim.ablate_cells(cells); });
+        return cut([&] { return _sim.divide_cell(id, Vec(x, y), Vec(dx, dy), grow); });
       }
-      std::string fuse_cells(int junction) { return cut([&] { return _sim.fuse_cells(junction); }); }
+      std::string resize_cells(val ids, double factor) { return cut([&] { return _sim.resize_cells(list(ids), factor); }); }
+      std::string add_cell(int junction) { return cut([&] { return _sim.add_cell(junction); }); }
+
+      //! How fast cells grow, shrink or leave: change of size per unit time.
+      void set_growth_rate(double rate) { _sim.growth().rate = std::max(1e-4, rate); }
+
+      //! Push a junction through a T1 while the simulation runs. The speed is in cell sizes per unit time.
+      std::string drive_junction(int id, double speed)
+      {
+        if (!_ready)
+          return "There is no tissue yet.";
+        return _sim.drive_junction(id, speed) ? "" : _sim.message();
+      }
+
+      void release_junction() { _sim.driver().release(); }
+
+      //! State of the driven junction. The length counts as negative before the flip.
+      val driven_junction()
+      {
+        static const char* const names[] = {"idle", "shrinking", "growing", "done", "failed"};
+        const JunctionDriver& d = _sim.driver();
+        val o = val::object(), cells = val::array();
+        for (int i = 0; i < 4; i++)
+          cells.set(i, d.cell(i));
+        o.set("phase", std::string(names[static_cast<int>(d.phase())]));
+        o.set("junction", d.edge());
+        o.set("length", d.progress(_sim.tissue()));
+        o.set("cells", cells);
+        return o;
+      }
+
+      //! Everything about one cell or wound; undefined if it no longer exists.
+      val cell_info(int id)
+      {
+        FH fh = _sim.tissue().face(id);
+        if (!_ready || !fh.valid() || fh->erased || fh->is_outside())
+          return val::undefined();
+        const auto& d = fh->data();
+        val o = val::object();
+        o.set("id", id);
+        o.set("kind", std::string(fh->is_wound() ? "wound" : "cell"));
+        o.set("area", d.area);
+        o.set("perimeter", d.perim);
+        o.set("sides", fh->nsides);
+        if (fh->is_cell())
+        {
+          o.set("size", d.size);          // preferred area in units of A0
+          o.set("goal", d.goal);          // what the size is changing to
+          o.set("leaving", d.leaving);
+          o.set("A0", d.A0);
+          o.set("P0", d.P0);
+          o.set("pressure", -0.5*d.stress.trace());
+          o.set("shear", std::hypot(0.5*(d.stress.xx - d.stress.yy), d.stress.xy));
+          o.set("energy", _sim.forces().energy(fh));
+        }
+        return o;
+      }
+
+      val junction_info(int id)
+      {
+        EH eh = _sim.tissue().edge(id);
+        if (!_ready || !eh.valid() || eh->erased)
+          return val::undefined();
+        val o = val::object();
+        o.set("id", id);
+        o.set("length", eh->he()->data().len);
+        o.set("tension", eh->data().tension);
+        o.set("refusal", explain(_sim.tissue().can_T1(eh)));      // why it cannot flip; empty if it can
+        return o;
+      }
 
       //! Changes whenever the arrays returned by connectivity() change.
       std::uint32_t connectivity_version() const { return _version; }
@@ -148,6 +224,7 @@ namespace
         val o = val::object();
         o.set("cellId", view(_snapshot.cell_id));
         o.set("cellKind", view(_snapshot.cell_kind));
+        o.set("cellLeaving", view(_snapshot.cell_leaving));
         o.set("cellType", view(_snapshot.cell_type));
         o.set("cellStart", view(_snapshot.cell_start));
         o.set("cellVertices", view(_snapshot.cell_vertices));
@@ -181,6 +258,7 @@ namespace
         const Box& box = _sim.tissue().box();
         const auto& e = _sim.topology().events();
         o.set("time", _sim.time());
+        o.set("steps", static_cast<double>(_sim.steps()));
         o.set("cells", _sim.num_cells());
         o.set("wounds", _sim.num_wounds());
         o.set("folded", _sim.num_folded());
@@ -194,7 +272,9 @@ namespace
         o.set("lastingFlips", _sim.topology().lasting_flips());
         o.set("cellsAblated", e.cells_ablated);
         o.set("cellsFused", e.cells_fused);
-        o.set("cellsExtruded", e.cells_extruded);
+        o.set("cellsRemoved", e.cells_removed);
+        o.set("cellsDivided", e.cells_divided);
+        o.set("cellsAdded", e.cells_added);
         o.set("woundsMade", e.wounds_made);
         o.set("woundsClosed", e.wounds_closed);
         return o;
@@ -214,6 +294,8 @@ namespace
           return for_b;
         throw std::invalid_argument("Unknown option: " + value);
       }
+
+      static std::vector<int> list(const val& ids) { return emscripten::convertJSArrayToNumberVector<int>(ids); }
 
       std::string cut(const std::function<bool()>& body)
       {
@@ -248,7 +330,19 @@ EMSCRIPTEN_BINDINGS(webvm)
     .function("update", &Engine::update)
     .function("ablateJunction", &Engine::ablate_junction)
     .function("ablateCells", &Engine::ablate_cells)
+    .function("removeCells", &Engine::remove_cells)
     .function("fuseCells", &Engine::fuse_cells)
+    .function("fuseAcross", &Engine::fuse_across)
+    .function("divideCells", &Engine::divide_cells)
+    .function("divideCellAlong", &Engine::divide_cell_along)
+    .function("resizeCells", &Engine::resize_cells)
+    .function("addCell", &Engine::add_cell)
+    .function("setGrowthRate", &Engine::set_growth_rate)
+    .function("driveJunction", &Engine::drive_junction)
+    .function("releaseJunction", &Engine::release_junction)
+    .function("drivenJunction", &Engine::driven_junction)
+    .function("cellInfo", &Engine::cell_info)
+    .function("junctionInfo", &Engine::junction_info)
     .function("connectivityVersion", &Engine::connectivity_version)
     .function("connectivity", &Engine::connectivity)
     .function("positions", &Engine::positions)

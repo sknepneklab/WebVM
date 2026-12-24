@@ -12,6 +12,7 @@ namespace webvm
     Tissue& t = sim.tissue();
     cell_id.clear();
     cell_kind.clear();
+    cell_leaving.clear();
     cell_type.clear();
     cell_start.assign(1, 0);
     cell_vertices.clear();
@@ -28,6 +29,7 @@ namespace webvm
       place[fh.idx()] = static_cast<int>(cell_id.size());
       cell_id.push_back(fh.idx());
       cell_kind.push_back(fh->is_wound() ? 1 : 0);
+      cell_leaving.push_back(fh->is_cell() && fh->data().leaving ? 1 : 0);
       cell_type.push_back(fh->data().type);
       for (HE he : t.around(fh))
         cell_vertices.push_back(he->from().idx());

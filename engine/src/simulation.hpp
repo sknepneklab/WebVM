@@ -8,7 +8,9 @@
 
 #include "builder.hpp"
 #include "constraints.hpp"
+#include "driver.hpp"
 #include "force_compute.hpp"
+#include "growth.hpp"
 #include "integrator_brownian.hpp"
 #include "rng.hpp"
 #include "tissue.hpp"
@@ -32,7 +34,8 @@ namespace webvm
 
       //! Preferred area A0 and target shape index p0 = P0/sqrt(A0) of a cell type.
       /*! A0 is independent of the area the cells actually have. A mismatch
-       *  between the two puts the tissue under pressure or tension.
+       *  between the two puts the tissue under pressure or tension. Cells that have
+       *  grown, divided or fused have a multiple of these values.
        */
       void set_target(int type, double A0, double p0);
 
@@ -46,12 +49,30 @@ namespace webvm
       //! Bring forces, tensions and stresses up to date with the positions.
       void refresh();
 
-      // Cutting. On failure nothing changes and message() says why.
+      // Changes made by hand; see Topology. They return false if nothing changed, and message() says why.
+      // If only a part of what was asked for could be done, they return true, and message() is not empty.
       bool ablate_junction(int edge);
       bool ablate_cells(const std::vector<int>& cells);
-      bool fuse_cells(int edge);
+      bool remove_cells(const std::vector<int>& cells);
+      bool fuse_cells(const std::vector<int>& cells);
+      bool fuse_across(int edge);
+
+      //! Divide cells across their long axes. If grow is set, both daughters then grow to the size of the parent.
+      bool divide_cells(const std::vector<int>& cells, bool grow = false);
+      //! Divide a cell along a line.
+      bool divide_cell(int cell, const Vec& through, const Vec& direction, bool grow = false);
+
+      //! Let the preferred area of cells change by a factor, at the rate set in growth().
+      bool resize_cells(const std::vector<int>& cells, double factor);
+
+      //! Attach a cell of normal size to a junction at the edge of an open tissue.
+      bool add_cell(int edge);
+
+      //! Push a junction through a T1 at the given speed, in cell sizes per unit time. It happens while the simulation runs.
+      bool drive_junction(int edge, double speed);
 
       double time() const { return _time; }
+      long steps() const { return _steps; }
       double cell_size() const { return _cell_size; }     //!< Square root of the mean cell area at the start
       double mean_area();                                 //!< Mean cell area now
       int num_cells();
@@ -69,11 +90,22 @@ namespace webvm
       IntegratorBrownian& integrator() { return _integrator; }
       Constraints& constraints() { return _constraints; }
       Topology& topology() { return _topology; }
+      JunctionDriver& driver() { return _driver; }
+      Growth& growth() { return _growth; }
       RNG& rng() { return _rng; }
 
     private:
 
+      struct Target
+      {
+        double A0 = 1.0, p0 = 3.7;
+      };
+
       void start();
+      const Target& target(int type) const;
+      void set_preferred(FH cell);
+      void start_daughter(FH cell, double goal, bool grow);
+      bool changed(bool ok);
       bool outline_crossed();
 
       Tissue _tissue;
@@ -82,7 +114,11 @@ namespace webvm
       IntegratorBrownian _integrator;
       Constraints _constraints;
       Topology _topology;
+      JunctionDriver _driver;
+      Growth _growth;
+      std::vector<Target> _targets;      //!< By cell type
       double _time = 0.0;
+      long _steps = 0;
       double _cell_size = 1.0;
       std::string _message;
   };

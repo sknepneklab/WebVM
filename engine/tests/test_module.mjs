@@ -65,6 +65,34 @@ for (const boundary of ['periodic', 'open']) {
   engine.delete();
 }
 
+// Every change by hand works through the interface.
+{
+  const engine = make({ boundary: 'open', cells: 100, seed: 2 });
+  engine.setTarget(0, 1.0, 3.7);
+  engine.setGrowthRate(0.5);
+  const c = engine.connectivity(), centres = engine.centres();
+  const order = [...c.cellId].map((id, k) => [Math.hypot(centres[2 * k], centres[2 * k + 1]), id, centres[2 * k], centres[2 * k + 1]]).sort((a, b) => a[0] - b[0]);
+  const id = order.map((o) => o[1]);
+  const rim = [...c.junctionId].find((_, j) => c.junctionCells[2 * j] === -1 || c.junctionCells[2 * j + 1] === -1);
+  assert.equal(engine.addCell(rim), '');
+  assert.equal(engine.divideCells([id[0], id[9]], true), '');
+  assert.equal(engine.divideCellAlong(id[1], order[1][2], order[1][3], 1, 0, false), '');
+  assert.equal(engine.status().cells, 104);
+  assert.equal(engine.resizeCells([id[20]], 2), '');
+  assert.equal(engine.cellInfo(id[20]).goal, 2);
+  assert.equal(engine.removeCells([id[30], id[31]]), '');
+  assert.equal(engine.cellInfo(id[30]).leaving, true);
+  assert.equal(engine.connectivity().cellLeaving.reduce((x, y) => x + y, 0), 2);
+  assert.equal(engine.fuseCells([id[99], id[99]]).length > 0, true);
+  assert.equal(engine.run(1000), 1000);
+  assert.ok(Math.abs(engine.cellInfo(id[20]).A0 - 2) < 1e-9);
+  assert.equal(engine.cellInfo(id[30]), undefined);
+  const s = engine.status();
+  assert.deepEqual([s.cells, s.cellsDivided, s.cellsAdded, s.cellsRemoved, s.wounds], [102, 3, 1, 2, 0]);
+  assert.equal(engine.checkMesh(), '');
+  engine.delete();
+}
+
 // Refusals come back as text, not as exceptions.
 {
   const engine = new Engine();
@@ -76,6 +104,9 @@ for (const boundary of ['periodic', 'open']) {
   assert.notEqual(engine.setTarget(0, -1, 3.7), '');
   assert.notEqual(engine.setForce('area', 'nonsense', 0, 1), '');
   assert.notEqual(engine.ablateJunction(100000), '');
+  for (const change of [() => engine.divideCells([-1], false), () => engine.removeCells([]), () => engine.addCell(0), () => engine.resizeCells([0], -1), () => engine.divideCellAlong(0, NaN, 0, 1, 0, false), () => engine.divideCellAlong(0, 0, 0, 0, 0, false)])
+    assert.notEqual(change(), '');
+  assert.equal(engine.status().cells, 100);
   engine.setDynamics(10, 1, 0);
   assert.equal(engine.run(10), 0);
   assert.match(engine.message(), /time step/);

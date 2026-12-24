@@ -35,6 +35,13 @@ Not compared with AJM: runs of open tissues with flips, because the rules at the
 - Wounds as faces of their own, which can lose sides by flips and close.
 - The two [constraints](engine.md#constraints) that keep boundaries from crossing themselves. Without them, between 2 and 7 of 12 random open tissues had a crossed outline within a short run, depending on the parameters. They change a run slightly even in ordinary conditions: in one comparison half of the vertices stayed within 3e-4 of the run without them, while the largest difference was 0.1 cell sizes.
 - Building tissues inside the engine.
+- The limit on how far forces may move a vertex in one step. A run stops with a message instead of blowing up.
+- Cells that grow or shrink over time, new cells at the outline, and [driven junctions](engine.md#growth-and-driven-junctions).
+
+## The same idea, done differently
+
+- **Division.** The daughters get A0 and P0 as in AJM with its option `use_p0`: A0 in proportion to their areas and P0 = p0√A0. The code is new. It keeps the new junctions long enough that they do not flip at once, and it can also divide along a given line and at the outline.
+- **Removal.** AJM's ingression turns a cell into a point in one step. Here the cell first shrinks and loses its sides, so that nothing jumps.
 
 ## Left out on purpose
 

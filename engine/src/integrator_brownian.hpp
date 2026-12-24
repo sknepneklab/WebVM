@@ -7,6 +7,8 @@
 #include <string>
 
 #include "constraints.hpp"
+#include "driver.hpp"
+#include "growth.hpp"
 #include "rng.hpp"
 #include "tissue.hpp"
 
@@ -22,11 +24,12 @@ namespace webvm
       double temperature = 0.0;     //!< Strength of the noise, T; the diffusion constant of a free vertex is T/zeta
 
       //! Move every vertex by one time step, using the forces stored on the vertices.
-      /*! If a force is not finite, or a vertex would move further than
-       *  max_move, nothing moves and the reason is returned. The tissue is
+      /*! If a force is not finite, or would move a vertex further than
+       *  max_move, nothing moves and the reason is returned. The same happens
+       *  if the usual size of a random kick is more than a quarter of max_move. The tissue is
        *  then still intact, so the run can go on with a smaller time step.
        */
-      std::string step(Tissue& tissue, Constraints& constraints, RNG& rng, double max_move);
+      std::string step(Tissue& tissue, JunctionDriver& driver, const Growth& growth, Constraints& constraints, RNG& rng, double max_move);
   };
 
 }

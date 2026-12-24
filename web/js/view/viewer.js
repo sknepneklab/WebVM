@@ -1,0 +1,404 @@
+// The picture of the tissue: two canvases on top of each other, and the pointer.
+//
+// WebGL draws cells and junctions. A 2D canvas above it holds everything else:
+// the box, trails, the selection and whatever the current tool wants to show.
+
+import { Camera } from './camera.js';
+import { Geometry } from './geometry.js';
+import { Painter } from './gl.js';
+import { CELL_QUANTITIES, ColourScale, JUNCTION_QUANTITIES, pack } from './colour.js';
+
+const TRAIL_LENGTH = 90;           // frames
+const COPY_FADE = 0.62;            // how far periodic copies fade into the background
+
+export class Viewer {
+  constructor(stage, app) {
+    this.stage = stage;
+    this.app = app;
+    this.base = stage.querySelector('#tissueCanvas');
+    this.over = stage.querySelector('#overlayCanvas');
+    this.ink = this.over.getContext('2d');
+    this.painter = new Painter(this.base);
+    this.camera = new Camera();
+    this.geometry = new Geometry();
+    this.cellScale = new ColourScale();
+    this.junctionScale = new ColourScale();
+    this.tint = new Map();          // cell id -> packed colour, on top of the normal colouring
+    this.painters = [];             // extra functions (ink, viewer) that draw on the overlay
+    this.trails = new Map();
+    this.pointer = null;
+    this.fresh = false;
+    this.fps = NaN;
+    this.readTheme();
+    new ResizeObserver(() => this.#resize()).observe(stage);
+    this.#listen();
+  }
+
+  // ------------------------------------------------------------ appearance
+
+  readTheme() {
+    const probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const css = getComputedStyle(document.documentElement);
+    const read = (name) => {
+      probe.fillStyle = '#000';
+      probe.fillStyle = css.getPropertyValue(name).trim();
+      probe.fillRect(0, 0, 1, 1);
+      return [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
+    this.dark = document.documentElement.dataset.theme === 'dark';
+    const text = (rgb, a = 1) => `rgba(${rgb.join(', ')}, ${a})`;
+    const [paper, ink, ember, plain, wound, danger] = ['--paper', '--fg-1', '--ember', '--cell-plain', '--cell-wound', '--err'].map(read);
+    this.theme = {
+      background: paper.map((v) => v / 255), plain: pack(...plain), wound: pack(...wound), junction: pack(...ink),
+      ink: (a) => text(ink, a), ember: (a) => text(ember, a), paper: (a) => text(paper, a), danger: (a) => text(danger, a),
+      lose: css.getPropertyValue('--chart-1').trim(), gain: css.getPropertyValue('--chart-2').trim(),
+    };
+    this.invalidate();
+  }
+
+  #resize() {
+    const { width, height } = this.stage.getBoundingClientRect();
+    this.ratio = Math.min(3, window.devicePixelRatio || 1);
+    for (const canvas of [this.base, this.over]) {
+      canvas.width = Math.max(1, Math.round(width * this.ratio));
+      canvas.height = Math.max(1, Math.round(height * this.ratio));
+    }
+    this.camera.resize(width, height);
+    if (this.geometry.c && this.camera.following) this.fit();
+    this.#draw();                                  // at once: changing the size has emptied the canvases
+  }
+
+  fit() {
+    this.camera.following = true;
+    if (this.geometry.c) this.camera.fit(this.geometry.bounds(), this.geometry.box[0] > 0 ? 0.05 : 0.12);
+    this.invalidate();
+    this.app.emit('view');
+  }
+
+  // ---------------------------------------------------------------- frames
+
+  show(frame) {
+    const newTissue = frame.tissue !== this.geometry.tissue;
+    this.geometry.update(frame);
+    this.geometry.tissue = frame.tissue;
+    this.frame = frame;
+    if (newTissue) {
+      this.trails.clear();
+      this.cellScale.reset();
+      this.junctionScale.reset();
+      this.fit();
+    }
+    this.#rememberTrails(frame);
+    this.fresh = true;
+    this.invalidate();
+  }
+
+  #rememberTrails(frame) {
+    if (!this.app.scene.view.trails) {
+      if (this.trails.size) this.trails.clear();
+      return;
+    }
+    if (!frame.running && this.trails.size) return;
+    const { cellId, cellKind } = this.geometry.c;
+    const alive = new Set();
+    for (let k = 0; k < cellId.length; k++) {
+      if (cellKind[k] !== 0) continue;
+      alive.add(cellId[k]);
+      if (!this.trails.has(cellId[k])) this.trails.set(cellId[k], []);
+      const trail = this.trails.get(cellId[k]);
+      trail.push(frame.centres[2 * k], frame.centres[2 * k + 1]);
+      if (trail.length > 2 * TRAIL_LENGTH) trail.splice(0, 2);
+    }
+    for (const id of this.trails.keys()) if (!alive.has(id)) this.trails.delete(id);
+  }
+
+  invalidate() {
+    if (this.waiting) return;
+    this.waiting = true;
+    requestAnimationFrame((now) => {
+      this.waiting = false;
+      this.#draw();
+      if (!this.fresh) return;
+      this.fresh = false;
+      if (this.lastFrame) {
+        const fps = 1000 / Math.max(1, now - this.lastFrame);
+        this.fps = Number.isFinite(this.fps) ? 0.9 * this.fps + 0.1 * fps : fps;
+      }
+      this.lastFrame = now;
+      this.app.emit('drawn');
+    });
+  }
+
+  // --------------------------------------------------------------- drawing
+
+  /** Draw a line between two points of the tissue, in every copy. */
+  traceLine(x1, y1, x2, y2) {
+    this.ink.beginPath();
+    for (const copy of this.copies) {
+      this.ink.moveTo(...this.camera.toScreen(x1 + copy.x, y1 + copy.y));
+      this.ink.lineTo(...this.camera.toScreen(x2 + copy.x, y2 + copy.y));
+    }
+  }
+
+  /** Where the tissue is drawn: once, or for a periodic tissue as often as it takes to fill the window. */
+  #copies() {
+    const [lx, ly] = this.geometry.box;
+    const copies = [];
+    if (lx > 0 && this.app.scene.view.copies) {
+      const [x0, y1] = this.camera.toWorld(0, 0), [x1, y0] = this.camera.toWorld(this.camera.width, this.camera.height);
+      const from = (v, l) => Math.max(-3, Math.floor((v - l) / l + 0.5)), to = (v, l) => Math.min(3, Math.ceil((v + l) / l - 0.5));
+      for (let i = from(x0, lx); i <= to(x1, lx); i++)
+        for (let j = from(y0, ly); j <= to(y1, ly); j++) if (i || j) copies.push({ x: i * lx, y: j * ly, fade: COPY_FADE });
+    }
+    copies.push({ x: 0, y: 0, fade: 0 });
+    return copies;
+  }
+
+  #colours() {
+    const { view, mechanics } = this.app.scene;
+    const g = this.geometry, { cellId, cellKind } = g.c;
+    if (!(this.cellColours?.length >= g.numCells)) this.cellColours = new Uint32Array(2 * g.numCells);
+    if (!(this.junctionColours?.length >= g.numJunctions)) {
+      this.junctionColours = new Uint32Array(2 * g.numJunctions);
+      this.junctionWidths = new Float32Array(2 * g.numJunctions);
+    }
+    const values = this.frame.cellValues, quantity = CELL_QUANTITIES[view.cells];
+    this.cellTable = null;
+    if (quantity && values?.length === g.numCells) {
+      const cells = values.filter((_, k) => cellKind[k] === 0);
+      this.cellScale.adapt(cells, quantity, mechanics);
+      this.cellTable = this.cellScale.table(view.map, this.dark);
+    }
+    for (let k = 0; k < g.numCells; k++) {
+      let colour = this.theme.plain;
+      if (cellKind[k] !== 0) colour = this.theme.wound;
+      else if (this.cellTable) colour = this.cellScale.colour(values[k], this.cellTable);
+      this.cellColours[k] = this.tint.get(cellId[k]) ?? colour;
+    }
+
+    // Lines keep their width relative to the cells, within limits.
+    const width = view.lineWidth * Math.max(0.6, Math.min(5, 0.055 * this.camera.scale * this.frame.status.cellSize));
+    const lengths = this.frame.junctionValues, kind = JUNCTION_QUANTITIES[view.junctions];
+    this.junctionTable = null;
+    if (kind && lengths?.length === g.numJunctions) {
+      this.junctionScale.adapt(lengths, kind, mechanics);
+      this.junctionTable = this.junctionScale.table(view.map, this.dark);
+    }
+    for (let j = 0; j < g.numJunctions; j++) {
+      this.junctionColours[j] = this.junctionTable ? this.junctionScale.colour(lengths[j], this.junctionTable) : this.theme.junction;
+      this.junctionWidths[j] = this.junctionTable ? 2 * width : width;
+    }
+  }
+
+  #draw() {
+    const { ink, camera, geometry } = this;
+    if (!this.ratio) return;
+    ink.setTransform(this.ratio, 0, 0, this.ratio, 0, 0);
+    ink.clearRect(0, 0, camera.width, camera.height);
+    if (!geometry.c) {
+      this.painter.draw({ geometry, background: this.theme.background });
+      return;
+    }
+    if (camera.following && this.fresh && geometry.box[0] === 0) this.#follow();
+    this.copies = this.#copies();
+    this.#colours();
+    this.painter.draw({
+      geometry, camera, ratio: this.ratio, background: this.theme.background, cellColours: this.cellColours,
+      junctionColours: this.junctionColours, junctionWidths: this.junctionWidths, copies: this.copies,
+    });
+    const { view } = this.app.scene;
+    if (view.box && geometry.box[0] > 0) this.#drawBox();
+    if (view.trails) this.#drawTrails();
+    if (view.centres) this.#drawCentres();
+    for (const paint of this.painters) paint(ink, this);
+    this.app.emit('coloured');
+  }
+
+  /** An open tissue can outgrow the window. Zoom out smoothly until it fits again. */
+  #follow() {
+    const [x0, y0, x1, y1] = this.geometry.bounds();
+    const need = Math.min(this.camera.width / (x1 - x0), this.camera.height / (y1 - y0));
+    if (this.camera.scale > 0.96 * need) this.camera.fit([x0, y0, x1, y1], 0.12);
+  }
+
+  #drawBox() {
+    const [lx, ly] = this.geometry.box, { ink, camera } = this;
+    const [x, y] = camera.toScreen(-lx / 2, ly / 2);
+    ink.save();
+    ink.strokeStyle = this.theme.ink(0.55);
+    ink.lineWidth = 1.25;
+    ink.setLineDash([7, 5]);
+    ink.strokeRect(x, y, lx * camera.scale, ly * camera.scale);
+    ink.restore();
+  }
+
+  #drawTrails() {
+    const { ink, camera } = this, [lx, ly] = this.geometry.box;
+    ink.save();
+    ink.lineWidth = 1.6;
+    ink.lineJoin = 'round';
+    const bands = 4, step = Math.ceil(TRAIL_LENGTH / bands);
+    for (let band = 0; band < bands; band++) {
+      ink.strokeStyle = this.theme.ink(0.75 - (0.6 * band) / (bands - 1));
+      ink.beginPath();
+      for (const trail of this.trails.values()) {
+        const n = trail.length / 2, last = n - 1 - band * step, first = Math.max(0, last - step);
+        for (let i = first; i < last; i++) {
+          const x = trail[2 * i], y = trail[2 * i + 1], x2 = trail[2 * i + 2], y2 = trail[2 * i + 3];
+          if ((lx > 0 && Math.abs(x2 - x) > lx / 2) || (ly > 0 && Math.abs(y2 - y) > ly / 2)) continue;
+          ink.moveTo(...camera.toScreen(x, y));
+          ink.lineTo(...camera.toScreen(x2, y2));
+        }
+      }
+      ink.stroke();
+    }
+    ink.restore();
+  }
+
+  #drawCentres() {
+    const { ink, camera } = this, { cellKind } = this.geometry.c;
+    ink.fillStyle = this.theme.ink(0.8);
+    ink.beginPath();
+    for (let k = 0; k < this.geometry.numCells; k++) {
+      if (cellKind[k] !== 0) continue;
+      const [x, y] = camera.toScreen(this.geometry.centres[2 * k], this.geometry.centres[2 * k + 1]);
+      ink.moveTo(x + 1.8, y);
+      ink.arc(x, y, 1.8, 0, 2 * Math.PI);
+    }
+    ink.fill();
+  }
+
+  /** Make a path of the outlines of cells, in every copy of the tissue. */
+  traceCells(ks) {
+    this.ink.beginPath();
+    for (const k of ks) {
+      const points = this.geometry.polygon(k);
+      for (const copy of this.copies) {
+        points.forEach(([x, y], i) => this.ink[i ? 'lineTo' : 'moveTo'](...this.camera.toScreen(x + copy.x, y + copy.y)));
+        this.ink.closePath();
+      }
+    }
+  }
+
+  traceJunction(j) {
+    const s = this.geometry.segment(j);
+    this.ink.beginPath();
+    if (!s) return;
+    for (const copy of this.copies) {
+      this.ink.moveTo(...this.camera.toScreen(s[0] + copy.x, s[1] + copy.y));
+      this.ink.lineTo(...this.camera.toScreen(s[2] + copy.x, s[3] + copy.y));
+    }
+  }
+
+  // --------------------------------------------------------------- pointer
+
+  /** What lies under a point on the screen. */
+  look(sx, sy) {
+    const [x, y] = this.camera.toWorld(sx, sy), g = this.geometry;
+    if (!g.c) return { sx, sy, x, y, cell: -1, junction: -1 };
+    const reach = Math.min(7 / this.camera.scale, 0.2 * this.frame.status.cellSize);
+    return { sx, sy, x, y, cell: g.cellAt(x, y), junction: g.junctionAt(x, y, reach) };
+  }
+
+  #listen() {
+    const canvas = this.over;
+    const at = (event) => {
+      const rect = canvas.getBoundingClientRect();
+      return { ...this.look(event.clientX - rect.left, event.clientY - rect.top), shift: event.shiftKey, alt: event.altKey };
+    };
+    const touches = new Map();
+    let down = null;
+
+    canvas.addEventListener('blur', () => canvas.classList.remove('by-pointer'));
+    canvas.addEventListener('pointerdown', (event) => {
+      canvas.classList.add('by-pointer');            // the frame that marks the focus is for the keyboard
+      canvas.setPointerCapture(event.pointerId);
+      if (document.activeElement !== canvas) document.activeElement?.blur();      // so that shortcuts do not end up in a control
+      const p = at(event);
+      if (event.pointerType === 'touch') touches.set(event.pointerId, p);
+      if (touches.size === 2) {                    // two fingers: move and zoom
+        if (down?.tool) this.app.tool.cancel?.();
+        down = null;
+        return;
+      }
+      const pans = event.button !== 0 || this.app.panning;
+      if (event.button === 2) return;
+      down = { p, moved: false, tool: !pans && this.app.tool.start?.(p) === true, pans };
+      if (down.tool) this.invalidate();
+    });
+
+    canvas.addEventListener('pointermove', (event) => {
+      const p = at(event);
+      if (touches.has(event.pointerId) && touches.size === 2) {
+        const [a, b] = [...touches.values()], other = a === touches.get(event.pointerId) ? b : a, before = touches.get(event.pointerId);
+        const d0 = Math.hypot(before.sx - other.sx, before.sy - other.sy), d1 = Math.hypot(p.sx - other.sx, p.sy - other.sy);
+        this.camera.pan((p.sx - before.sx) / 2, (p.sy - before.sy) / 2);
+        this.camera.zoomAt((p.sx + other.sx) / 2, (p.sy + other.sy) / 2, d1 / Math.max(1, d0));
+        touches.set(event.pointerId, p);
+        this.app.emit('view');
+        this.invalidate();
+        return;
+      }
+      if (touches.has(event.pointerId)) touches.set(event.pointerId, p);
+      this.pointer = p;
+      if (down) {
+        const dx = p.sx - down.p.sx, dy = p.sy - down.p.sy;
+        if (!down.moved && Math.hypot(dx, dy) < 4) return;
+        if (down.tool) this.app.tool.drag(p);
+        else {
+          const last = down.last ?? down.p;
+          this.camera.pan(p.sx - last.sx, p.sy - last.sy);
+          canvas.classList.add('is-dragging');
+          this.app.emit('view');
+        }
+        down.moved = true;
+        down.last = p;
+      }
+      this.app.emit('hover', p);
+      this.invalidate();
+    });
+
+    const up = (event) => {
+      const p = at(event), was = down;
+      touches.delete(event.pointerId);
+      down = null;
+      canvas.classList.remove('is-dragging');
+      if (!was) return;
+      if (event.type === 'pointercancel') this.app.tool.cancel?.();
+      else if (was.tool && was.moved) this.app.tool.end(p);
+      else if (!was.moved && !was.pans) {
+        this.app.tool.cancel?.();
+        this.app.tool.click?.(p);
+      }
+      if (event.pointerType === 'touch') this.pointer = null;
+      this.invalidate();
+    };
+    canvas.addEventListener('pointerup', up);
+    canvas.addEventListener('pointercancel', up);
+    canvas.addEventListener('pointerleave', () => {
+      this.pointer = null;
+      this.app.emit('hover', null);
+      this.invalidate();
+    });
+    canvas.addEventListener('wheel', (event) => {
+      event.preventDefault();
+      const p = at(event), lines = event.deltaMode === 1 ? 16 : 1;
+      this.camera.zoomAt(p.sx, p.sy, Math.exp(-event.deltaY * lines * (event.ctrlKey ? 0.01 : 0.0016)));
+      this.app.emit('view');
+      this.invalidate();
+    }, { passive: false });
+    canvas.addEventListener('contextmenu', (event) => event.preventDefault());
+  }
+
+  /** The picture as one canvas, for export. */
+  compose() {
+    this.#draw();
+    const out = document.createElement('canvas');
+    out.width = this.base.width;
+    out.height = this.base.height;
+    const ink = out.getContext('2d');
+    ink.drawImage(this.base, 0, 0);
+    ink.drawImage(this.over, 0, 0);
+    return out;
+  }
+}

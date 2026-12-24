@@ -21,6 +21,7 @@ namespace webvm
     // Connectivity. "Cells" here includes wounds, but not the outside.
     std::vector<std::int32_t> cell_id;
     std::vector<std::uint8_t> cell_kind;              //!< 0 cell, 1 wound
+    std::vector<std::uint8_t> cell_leaving;           //!< 1 if the cell is being removed
     std::vector<std::int32_t> cell_type;
     std::vector<std::int32_t> cell_start;             //!< Where a cell starts in cell_vertices; one more entry than cells
     std::vector<std::int32_t> cell_vertices;

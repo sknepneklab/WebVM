@@ -20,12 +20,22 @@ A wound has no energy. Its margin feels only the cells behind it, and a line ten
 
 - **T1.** A junction shorter than `min_length` flips: it turns by 90° about its midpoint and gets `new_length`. There is no intermediate fourfold vertex. A flip is refused if an end lies on the outline, if an end does not have exactly three junctions, if a cell next to it would be left with fewer than three corners, or if the two cells that would meet already share a junction.
 - **Counting flips.** While four cells almost meet in a point, a junction can flip back and forth many times. `flips` counts all of them, `lastingFlips` only those that led to new contacts.
-- **Ablation.** Cutting a junction destroys the cells on both sides of it. Neighbouring cuts join into one wound. Cells at the outline cannot be ablated, and a cut is refused if it would leave cells hanging loose or wrap around the box.
-- **Fusion.** Removes a junction and keeps one large cell. Its A0 is the sum of the two; its P0 is the sum less twice the length of the lost junction.
+- **Ablation.** Cutting a junction destroys the cells on both sides of it. Neighbouring cuts join into one wound. A cut at the outline of an open tissue moves the outline in. A cut is refused if it would split the tissue, leave cells hanging loose or wrap around the box. A periodic tissue keeps at least 12 cells.
+- **Fusion.** Turns two or more cells into one. Its A0 is the sum of theirs; its P0 is the sum less twice the length of the junctions that vanish, as in AJM. Its p0 is therefore higher than theirs: two regular hexagons with p0 = 3.7 make a cell with p0 ≈ 4.4, which is floppy.
+- **Division.** Cuts a cell in two along a line, by default through its centre and across its long axis. The daughters share its A0 in proportion to their areas and get the p0 of their type. They can grow to the size of their parent.
+- **Removal.** The cell shrinks and its neighbours close the gap, without a wound. Its short sides flip at twice `min_length`, and it never gains sides. The last triangle becomes a vertex.
+- **New cells** can be attached to a junction at the outline of an open tissue.
 - **Wound closing.** The margin loses sides by ordinary flips. A wound narrower than about 1.5 `min_length` is zipped up from its sharpest corner until a triangle is left, which shrinks to a vertex.
 - **Extrusion** of cells that have shrunk to a tiny triangle is off by default.
 
-A wound closes if the tissue is crowded (A0 above the mean area) or if a purse string is strong enough. In a tense periodic tissue it gapes instead.
+A wound closes if the tissue is crowded (A0 above the mean area), or if a purse string is strong enough and the tissue soft enough. In a tense periodic tissue it gapes instead. After seven of 200 cells were ablated (A0 = 1, no noise), a purse string of 1.5 closed the wound at p0 = 3.75 but not at p0 = 3.4, in each of six random tissues. In one of them, at p0 = 3.4, a stronger purse string made the wound smaller, but it stayed open even at 4: the cells at its edge have to change neighbours to close it, and in a stiff tissue they come to rest before they do.
+
+## Growth and driven junctions
+
+Not part of the energy, but steered from outside:
+
+- **Growth.** Every cell has a size, a multiple of its type's A0, and a goal. The size moves to the goal at the growth rate, and P0 follows so that p0 stays the same. A cell that is being removed has the goal zero. Because a tense tissue would hold it open, it also has to lose area at least at the growth rate.
+- **Driven junction.** One junction at a time can be shortened at a steady speed until it flips and then lengthened until it holds by itself. All other vertices move freely.
 
 ## Constraints
 
@@ -38,7 +48,7 @@ A flip can leave a cell folded for a few steps. This undoes itself. `status().fo
 
 ## When a run stops
 
-`run(n)` returns the number of steps made. If that is less than n, `message()` gives the reason: the time step is too large, a force is not finite, or the outline has crossed itself. In the first two cases the tissue is left as it was before the step, so you can lower the time step and go on.
+`run(n)` returns the number of steps made. If that is less than n, `message()` gives the reason: the time step is too large, the noise is too strong for the time step, a force is not finite, or the outline has crossed itself. The time step is too large if the forces would move a vertex by more than 0.2 cell sizes in one step. Except when the outline has crossed itself, the tissue is left as it was before the step, so you can lower the time step and go on.
 
 ## JavaScript interface
 
@@ -64,8 +74,22 @@ const tension = engine.junctionValues('tension');
 - Creating a tissue resets A0, p0 and the flip lengths, but keeps the stiffnesses and the time step.
 - Arrays are views of the engine's memory, valid until the next call. Copy them to keep them.
 - `connectivity()` changes only when `connectivityVersion()` does.
-- `create`, `setTarget`, `setForce`, `setFlips` and the three cutting functions return an empty string, or the reason why they refused.
+- `create`, `setTarget`, `setForce`, `setFlips` and all changes by hand return an empty string, or the reason why they refused. If only a part could be done, they return an empty string and `message()` has a remark.
 - Cell quantities: `area`, `perimeter`, `shape`, `pressure`, `shear`, `energy`, `sides`. Junction quantities: `length`, `tension`.
+
+Changes by hand. Cells and junctions are given by the ids in `cellId` and `junctionId`, and `ids` is an array:
+
+| Function | Effect |
+|---|---|
+| `ablateJunction(id)`, `ablateCells(ids)` | Destroy cells and leave a wound |
+| `removeCells(ids)` | Let cells shrink and leave |
+| `divideCells(ids, grow)` | Divide across the long axis. With `grow`, daughters grow to the size of their parent |
+| `divideCellAlong(id, x, y, dx, dy, grow)` | Divide along the line through (x, y) with direction (dx, dy) |
+| `resizeCells(ids, factor)` | Multiply the preferred area, reached at the growth rate |
+| `setGrowthRate(rate)` | In units of A0 per unit time |
+| `fuseCells(ids)`, `fuseAcross(junction)` | Turn cells into one |
+| `addCell(junction)` | Attach a cell to the edge of an open tissue |
+| `driveJunction(id, speed)`, `releaseJunction()`, `drivenJunction()` | Push a junction through a T1, let it go, ask how far it is |
 
 ## Adding a force
 

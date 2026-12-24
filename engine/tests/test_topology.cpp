@@ -118,7 +118,7 @@ TEST("the mesh survives a long random sequence of flips, cuts and fusions")
         else if (what < 0.985)
           cuts += sim.ablate_junction(eh.idx());
         else
-          fusions += sim.fuse_cells(eh.idx());
+          fusions += sim.fuse_across(eh.idx());
         const std::string error = t.check();
         if (!error.empty())
         {
@@ -182,8 +182,6 @@ TEST("cuts that would break the tissue are refused and change nothing")
     ring.push_back(he->pair()->face().idx());
   CHECK(!sim.ablate_cells(ring));
   CHECK(!sim.message().empty());
-  // Two cells far apart.
-  CHECK(!sim.ablate_cells({cell_near(sim, Vec(-3, -3)), cell_near(sim, Vec(3, 3))}));
   // A band right across the periodic box.
   std::vector<int> band, all;
   for (FH fh : t.faces())
@@ -199,12 +197,10 @@ TEST("cuts that would break the tissue are refused and change nothing")
   CHECK(sim.num_cells() == 100 && sim.num_wounds() == 0);
   CHECK_VALID(sim);
 
-  Simulation open;
-  open.create_open(cells(100), 1);
-  for (FH fh : open.tissue().faces())
-    if (fh->is_cell() && open.tissue().on_outline(fh))
-      CHECK(!open.ablate_cells({fh.idx()}));
-  CHECK(open.num_cells() == 100);
+  // Two cells far apart make two wounds.
+  CHECK(sim.ablate_cells({cell_near(sim, Vec(-3, -3)), cell_near(sim, Vec(3, 3))}));
+  CHECK(sim.num_cells() == 98 && sim.num_wounds() == 2);
+  CHECK_VALID(sim);
 }
 
 TEST("fused cells keep the sum of preferred areas, also when the target changes")
@@ -215,7 +211,7 @@ TEST("fused cells keep the sum of preferred areas, also when the target changes"
   HE he = sim.tissue().edge(30)->he();
   FH cell = he->face();
   const double len = he->data().len;
-  CHECK(sim.fuse_cells(30));
+  CHECK(sim.fuse_across(30));
   CHECK(sim.num_cells() == 99 && sim.num_wounds() == 0);
   CHECK_CLOSE(cell->data().A0, 2.2, 1e-12);
   CHECK_CLOSE(cell->data().P0, 2*3.8*std::sqrt(1.1) - 2*len, 1e-12);
@@ -304,4 +300,58 @@ TEST("a purse string closes large wounds in an open tissue")
 TEST("a wound in a tense, clamped tissue gapes instead of closing")
 {
   expect({true, 3, 1.0, 3.5, 0.0}, false, 10000);
+}
+
+TEST("a junction pushed through a T1 shrinks steadily, flips and is let go")
+{
+  for (double p0 : {3.5, 3.9})
+  {
+    Simulation sim;
+    TissueSpec spec = cells(64);
+    spec.lattice = Lattice::Hexagonal;
+    sim.create_periodic(spec, 1);
+    sim.set_target(0, 1.0, p0);
+    const int id = 40;
+    HE he = sim.tissue().edge(id)->he();
+    const double full = he->data().len;
+    const FH lose1 = he->face(), lose2 = he->pair()->face(), gain1 = he->prev()->pair()->face(), gain2 = he->next()->pair()->face();
+    CHECK(sim.drive_junction(id, 0.1));
+    CHECK(sim.run(100) == 100);
+    CHECK_CLOSE(sim.driver().progress(sim.tissue()), -(full - 0.1), 1e-3);
+    const double shrunk = sim.forces().energy();
+    int k = 0;
+    while (sim.driver().active() && k++ < 200)
+      CHECK(sim.run(20) == 20);
+    CHECK(sim.driver().phase() == JunctionDriver::Phase::Done);
+    CHECK(sim.driver().progress(sim.tissue()) > 2.0*sim.topology().min_length);
+    CHECK(shrunk > 0.0);
+    CHECK(!sim.tissue().share_edge(lose1, lose2));
+    CHECK(sim.tissue().share_edge(gain1, gain2));
+    CHECK(sim.topology().events().t1 >= 1);
+    CHECK_VALID(sim);
+  }
+}
+
+TEST("a junction is only pushed if it may flip, and cutting it lets go of it")
+{
+  Simulation sim;
+  sim.create_open(cells(60), 2);
+  int refused = 0, taken = -1;
+  for (EH eh : sim.tissue().edges())
+    if (sim.tissue().can_T1(eh) != T1Result::Done)
+    {
+      CHECK(!sim.drive_junction(eh.idx(), 0.1));
+      CHECK(!sim.message().empty());
+      refused++;
+    }
+    else
+      taken = eh.idx();
+  CHECK(refused > 30);
+  CHECK(!sim.drive_junction(100000, 0.1));
+  CHECK(sim.drive_junction(taken, 0.1));
+  CHECK(sim.run(50) == 50);
+  CHECK(sim.ablate_junction(taken) || sim.fuse_across(taken));
+  CHECK(sim.run(50) == 50);
+  CHECK(sim.driver().phase() == JunctionDriver::Phase::Failed);
+  CHECK_VALID(sim);
 }

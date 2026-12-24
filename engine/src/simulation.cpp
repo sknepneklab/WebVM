@@ -9,7 +9,7 @@ namespace webvm
 
   namespace
   {
-    constexpr double max_move = 0.1;      // furthest a vertex may move in one step, in cell sizes
+    constexpr double max_move = 0.2;      // furthest a vertex may move in one step, in cell sizes
     constexpr int check_every = 50;       // steps between looks at the outline
   }
 
@@ -23,8 +23,12 @@ namespace webvm
   void Simulation::start()
   {
     _time = 0.0;
+    _steps = 0;
     _message.clear();
+    _driver = JunctionDriver();
     _cell_size = std::sqrt(mean_area());
+    _growth.cell_area = _cell_size*_cell_size;
+    _targets.clear();
     _topology.reset();
     set_target(0, _cell_size*_cell_size, 3.7);
     set_t1_lengths(0.03, 0.045);
@@ -56,13 +60,28 @@ namespace webvm
   {
     if (!(A0 > 0.0) || !(p0 >= 0.0) || !std::isfinite(A0) || !std::isfinite(p0))
       throw std::invalid_argument("A0 must be positive and p0 must not be negative.");
+    if (type < 0)
+      throw std::invalid_argument("There is no such cell type.");
+    if (type >= static_cast<int>(_targets.size()))
+      _targets.resize(type + 1);
+    _targets[type] = {A0, p0};
     for (FH fh : _tissue.faces())
       if (fh->is_cell() && fh->data().type == type)
-      {
-        auto& d = fh->data();
-        d.A0 = d.size*A0;
-        d.P0 = std::max(0.0, d.size*p0*std::sqrt(A0) - d.shared);
-      }
+        set_preferred(fh);
+  }
+
+  const Simulation::Target& Simulation::target(int type) const
+  {
+    static const Target standard;
+    return type >= 0 && type < static_cast<int>(_targets.size()) ? _targets[type] : standard;
+  }
+
+  void Simulation::set_preferred(FH cell)
+  {
+    auto& d = cell->data();
+    const Target& t = target(d.type);
+    d.A0 = d.size*t.A0;
+    d.P0 = std::max(0.0, d.girth*t.p0*std::sqrt(t.A0) - d.shared);
   }
 
   void Simulation::set_t1_lengths(double min_length, double new_length)
@@ -86,14 +105,17 @@ namespace webvm
     while (done < n)
     {
       _forces.compute();
-      _message = _integrator.step(_tissue, _constraints, _rng, max_move*_cell_size);
+      _message = _integrator.step(_tissue, _driver, _growth, _constraints, _rng, max_move*_cell_size);
       if (!_message.empty())
         break;
       _tissue.update_geometry();
       _forces.advance(_integrator.dt, _rng);
-      if (_topology.step())
+      _growth.step(_tissue, _integrator.dt);
+      const bool driven = _driver.step(_tissue, _topology, _integrator.dt);
+      if (_topology.step() || driven)
         _constraints.reset();
       _time += _integrator.dt;
+      _steps++;
       done++;
       if (done % check_every == 0 || done == n)
       {
@@ -123,40 +145,149 @@ namespace webvm
     _forces.compute_stress();
   }
 
-  bool Simulation::ablate_junction(int edge)
+  //! What has to follow every change made by hand.
+  bool Simulation::changed(bool ok)
   {
-    _message.clear();
-    const bool ok = _topology.ablate_junction(edge, _message);
     if (ok)
     {
       _constraints.reset();
       refresh();
     }
     return ok;
+  }
+
+  bool Simulation::ablate_junction(int edge)
+  {
+    _message.clear();
+    return changed(_topology.ablate_junction(edge, _message));
   }
 
   bool Simulation::ablate_cells(const std::vector<int>& cells)
   {
     _message.clear();
-    const bool ok = _topology.ablate_cells(cells, _message);
-    if (ok)
-    {
-      _constraints.reset();
-      refresh();
-    }
-    return ok;
+    return changed(_topology.ablate_cells(cells, _message));
   }
 
-  bool Simulation::fuse_cells(int edge)
+  bool Simulation::remove_cells(const std::vector<int>& cells)
   {
     _message.clear();
-    const bool ok = _topology.fuse_cells(edge, _message);
-    if (ok)
+    return changed(_topology.remove_cells(cells, _message));
+  }
+
+  bool Simulation::fuse_cells(const std::vector<int>& cells)
+  {
+    _message.clear();
+    return changed(_topology.fuse_cells(cells, _message));
+  }
+
+  bool Simulation::fuse_across(int edge)
+  {
+    _message.clear();
+    EH eh = _tissue.edge(edge);
+    if (!eh.valid() || eh->erased)
     {
-      _constraints.reset();
-      refresh();
+      _message = "This junction no longer exists.";
+      return false;
     }
-    return ok;
+    FH a = eh->he()->face(), b = eh->he()->pair()->face();
+    if (!a->is_cell() || !b->is_cell())
+    {
+      _message = "Only two cells can fuse.";
+      return false;
+    }
+    return changed(_topology.fuse_cells({a.idx(), b.idx()}, _message));
+  }
+
+  void Simulation::start_daughter(FH cell, double goal, bool grow)
+  {
+    set_preferred(cell);
+    if (grow)
+      cell->data().goal = goal;
+  }
+
+  bool Simulation::divide_cells(const std::vector<int>& cells, bool grow)
+  {
+    _message.clear();
+    bool any = false;
+    for (int id : cells)
+    {
+      const double goal = _tissue.face(id).valid() ? _tissue.face(id)->data().goal : 1.0;
+      FH fresh = _topology.divide_cell(id, nullptr, nullptr, _message);
+      if (!fresh.valid())
+        continue;
+      any = true;
+      start_daughter(fresh, goal, grow);
+      start_daughter(_tissue.face(id), goal, grow);
+    }
+    if (cells.empty())
+      _message = "Nothing is selected.";
+    return changed(any);
+  }
+
+  bool Simulation::divide_cell(int id, const Vec& through, const Vec& direction, bool grow)
+  {
+    _message.clear();
+    const double goal = _tissue.face(id).valid() ? _tissue.face(id)->data().goal : 1.0;
+    FH fresh = _topology.divide_cell(id, &through, &direction, _message);
+    if (!fresh.valid())
+      return false;
+    start_daughter(fresh, goal, grow);
+    start_daughter(_tissue.face(id), goal, grow);
+    return changed(true);
+  }
+
+  bool Simulation::resize_cells(const std::vector<int>& cells, double factor)
+  {
+    _message.clear();
+    constexpr double smallest = 0.1, largest = 10.0;
+    if (!(factor > 0.0) || !std::isfinite(factor))
+    {
+      _message = "The factor must be positive.";
+      return false;
+    }
+    bool any = false;
+    for (int id : cells)
+    {
+      FH fh = _tissue.face(id);
+      if (!fh.valid() || fh->erased || !fh->is_cell())
+      {
+        _message = "This cell no longer exists.";
+        continue;
+      }
+      auto& d = fh->data();
+      if (d.leaving)
+      {
+        _message = "This cell is being removed.";
+        continue;
+      }
+      const double goal = std::min(largest, std::max(smallest, d.goal*factor));
+      if (goal == d.goal)
+      {
+        _message = factor > 1.0 ? "This cell cannot grow any further." : "This cell cannot shrink any further.";
+        continue;
+      }
+      d.goal = goal;
+      any = true;
+    }
+    if (cells.empty())
+      _message = "Nothing is selected.";
+    return any;
+  }
+
+  bool Simulation::add_cell(int edge)
+  {
+    _message.clear();
+    FH fresh = _topology.add_cell(edge, _cell_size*_cell_size, _message);
+    if (!fresh.valid())
+      return false;
+    set_preferred(fresh);
+    return changed(true);
+  }
+
+  bool Simulation::drive_junction(int edge, double speed)
+  {
+    _message.clear();
+    return _driver.start(_tissue, edge, speed*_cell_size, _message);
   }
 
   double Simulation::mean_area()

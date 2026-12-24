@@ -39,8 +39,15 @@ namespace webvm
       int type = 0;           //!< Cell type, an index into the per-type parameters of each force
       double A0 = 1.0;        //!< Preferred area
       double P0 = 0.0;        //!< Preferred perimeter
-      int size = 1;           //!< How many cells it was made of. More than one if cells have fused
-      double shared = 0.0;    //!< Preferred perimeter lost when they fused
+
+      // A0 and P0 follow from the values of the cell type and from how large the cell is meant to be:
+      // A0 = size*A0(type), P0 = girth*p0(type)*sqrt(A0(type)) - shared. See Simulation::set_preferred.
+      double size = 1.0;      //!< Preferred area in units of that of its type
+      double girth = 1.0;     //!< The same for the perimeter: sqrt(size), or more if it was made by fusing cells
+      double shared = 0.0;    //!< Preferred perimeter lost when cells fused
+      double goal = 1.0;      //!< Size it is growing or shrinking to
+      bool leaving = false;   //!< It is being removed: it shrinks until its neighbours close the gap
+
       double area = 0.0;      //!< Signed area (set by Mesh::update_geometry)
       double perim = 0.0;     //!< Perimeter (set by Mesh::update_geometry)
       Vec rc;                 //!< Centroid, inside the box (set by Mesh::update_geometry)

@@ -34,7 +34,7 @@ namespace
       FH a = eh->he()->face(), b = eh->he()->pair()->face();
       if (a->is_cell() && b->is_cell() && !sim.tissue().on_outline(a) && !sim.tissue().on_outline(b))
       {
-        CHECK(sim.fuse_cells(eh.idx()));
+        CHECK(sim.fuse_across(eh.idx()));
         break;
       }
     }
@@ -222,7 +222,7 @@ TEST("noise makes free vertices diffuse with D = T/zeta")
   for (int k = 0; k < 40; k++)
   {
     sim.forces().compute();
-    CHECK(sim.integrator().step(sim.tissue(), sim.constraints(), sim.rng(), 1.0).empty());
+    CHECK(sim.integrator().step(sim.tissue(), sim.driver(), sim.growth(), sim.constraints(), sim.rng(), 1.0).empty());
   }
   double msd = 0.0;
   std::size_t k = 0;
