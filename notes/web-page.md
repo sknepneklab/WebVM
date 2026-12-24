@@ -1,12 +1,12 @@
 # The web page
 
-Plain JavaScript modules in `web/`, served as they are. There is no framework and no build step; only the engine is compiled (`tools/build_web.sh`). The style follows WebABP.
+Plain JavaScript modules in `docs/`, served as they are. There is no framework and no build step; only the engine is compiled (`tools/build_web.sh`). The style follows WebABP.
 
 ## How the parts work together
 
 The engine runs in a Web Worker, so the page stays responsive however large the tissue is. The page sends commands and gets a frame back: positions, the values used for colouring, and the connectivity if it has changed. The worker waits until a frame is on screen before it goes on.
 
-| File in `web/js` | Task |
+| File in `docs/js` | Task |
 |---|---|
 | `app.js` | The state of the page: scene, selection, tool, history. Everything else talks to this |
 | `worker.js`, `engine-client.js`, `analysis.js` | The engine's side, the page's side of the messages, and the displacement of cells and elongation of a region |
@@ -17,6 +17,15 @@ The engine runs in a Web Worker, so the page stays responsive however large the 
 | `ui/` | Panels, legends, graphs, icons |
 | `experiments/` | The driven T1 |
 | `main.js` | Puts the page together: top bar, toolbar, cards, keys |
+
+## GitHub Pages
+
+GitHub serves the folder `docs` of the branch `main` at <https://sknepneklab.github.io/WebVM/>. The folder has this name because Pages can serve only the whole repository or `docs`. The empty file `.nojekyll` makes GitHub serve the files unchanged.
+
+- Every push to `main` updates the site, usually within a few minutes. Browsers may keep old files for up to ten minutes.
+- GitHub does not compile anything. After a change of the engine, run `tools/build_web.sh` and commit `docs/engine` too.
+- All paths in the page have to be relative, because the site is in the folder `/WebVM/`. GitHub tells upper and lower case apart, macOS usually does not.
+- The engine runs in one thread. Threads that share memory need HTTP headers that Pages cannot send.
 
 ## Tools
 
@@ -51,7 +60,7 @@ The page and the script list what AJM does differently for the tissue at hand. [
 ## Adding things
 
 - **A tool:** write an object like those in `tools/` and add it to the list in `tools/index.js`, where its parts are described.
-- **An example:** copy a file in `web/examples`, change it and add it to `examples/index.js`. It contains the settings that differ from the defaults and the text of the guide.
+- **An example:** copy a file in `docs/examples`, change it and add it to `examples/index.js`. It contains the settings that differ from the defaults and the text of the guide.
 - **A setting:** add its default and limits to `scene.js`, a control to `ui/panels.js`, and pass it on in `applySettings` in `worker.js`. If it changes the model, `ajm.js` has to know about it too.
 - **A quantity for colouring:** compute it in `snapshot.cpp` in the engine, and describe its name, unit and colours in `view/colour.js`.
 - **Arrows:** `cell_vectors` in `snapshot.cpp` computes them, and `#drawArrows` in `view/viewer.js` draws them.

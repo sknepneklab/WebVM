@@ -1,7 +1,7 @@
 // Half-edge mesh of a tissue.
 //
 // Derived from AJM's mesh.hpp (Rastko Sknepnek). The connectivity, the T1 and
-// the geometry follow AJM. The differences are listed in docs/ajm-differences.md.
+// the geometry follow AJM. The differences are listed in notes/ajm-differences.md.
 //
 // Rules every operation keeps:
 //  - a face is bounded by one closed loop of half-edges, counter-clockwise;

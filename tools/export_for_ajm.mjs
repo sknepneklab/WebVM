@@ -7,9 +7,9 @@
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import example from '../web/examples/streak.js';
-import { ajmRemarks, ajmScript, ajmTissue } from '../web/js/ajm.js';
-import { readScene, tissueOptions } from '../web/js/scene.js';
+import example from '../docs/examples/streak.js';
+import { ajmRemarks, ajmScript, ajmTissue } from '../docs/js/ajm.js';
+import { readScene, tissueOptions } from '../docs/js/scene.js';
 
 const folder = process.argv[2], most = Number(process.argv[3] ?? Infinity), pending = new Map();
 let next = 1, ready;
@@ -22,7 +22,7 @@ globalThis.postMessage = (message) => {
   if (message.error) reject(new Error(message.error));
   else resolve(message.value);
 };
-await import('../web/js/worker.js');
+await import('../docs/js/worker.js');
 await started;
 const send = (type, payload) => new Promise((resolve, reject) => {
   pending.set(next, { resolve, reject });

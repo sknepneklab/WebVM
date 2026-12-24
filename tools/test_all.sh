@@ -40,6 +40,6 @@ node engine/tests/test_module.mjs build-wasm/webvm.mjs "$logs/periodic.json" "$l
 
 # The page has its own copy of the module.
 for file in webvm.mjs webvm.wasm; do
-  cmp "build-wasm/$file" "web/engine/$file" || { echo "web/engine is out of date. Run tools/build_web.sh"; exit 1; }
+  cmp "build-wasm/$file" "docs/engine/$file" || { echo "docs/engine is out of date. Run tools/build_web.sh"; exit 1; }
 done
 echo "all checks passed"

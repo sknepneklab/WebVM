@@ -2,7 +2,7 @@
 
 A vertex model for tissue mechanics that runs in the browser. The engine is C++ compiled to WebAssembly. It is built on the core of AJM (Rastko Sknepnek, University of Dundee).
 
-**Status:** the engine and the web page work. The page is not on the web yet; you can run it on your own computer.
+**Try it:** <https://sknepneklab.github.io/WebVM/>. The simulation runs in your browser; nothing has to be installed.
 
 ## What it does
 
@@ -24,13 +24,13 @@ A vertex model for tissue mechanics that runs in the browser. The engine is C++ 
 
 Still to come: cell types with their own mechanics, and pages that explain the model.
 
-## Running the page
+## Running the page on your own computer
 
 ```bash
-python3 -m http.server -d web 8000
+python3 -m http.server -d docs 8000
 ```
 
-Then open <http://localhost:8000>. Any web server will do, but opening `web/index.html` as a file does not work, because browsers do not load modules that way. The compiled engine is part of the repository, so this needs no build.
+Then open <http://localhost:8000>. Any web server will do, but opening `docs/index.html` as a file does not work, because browsers do not load modules that way. The compiled engine is part of the repository, so this needs no build.
 
 ## Layout
 
@@ -39,19 +39,19 @@ Then open <http://localhost:8000>. Any web server will do, but opening `web/inde
 | `engine/src` | The engine. Knows nothing about browsers. Needs only the headers of Eigen |
 | `engine/bindings` | Its JavaScript interface |
 | `engine/tests` | Tests, run natively and as WebAssembly |
-| `web` | The page: plain JavaScript modules, no framework and no build step. `web/engine` holds the compiled engine |
+| `docs` | The page, as GitHub Pages serves it: plain JavaScript modules, no framework and no build step. `docs/engine` holds the compiled engine |
 | `tools` | Scripts to build the engine for the page, to run all tests and to compare with AJM |
-| `docs` | [How the engine works](docs/engine.md), [how the page works](docs/web-page.md) and [how the engine differs from AJM](docs/ajm-differences.md) |
+| `notes` | [How the engine works](notes/engine.md), [how the page works](notes/web-page.md) and [how the engine differs from AJM](notes/ajm-differences.md) |
 
 ## Building and testing
 
-You need CMake 3.16, a C++17 compiler, the headers of [Eigen 3](https://eigen.tuxfamily.org) and Emscripten. If CMake does not find Eigen, pass `-DEIGEN3_INCLUDE_DIR=<folder>`. With Emscripten activated (`source emsdk_env.sh`), this compiles the engine and puts it into `web/engine`:
+You need CMake 3.16, a C++17 compiler, the headers of [Eigen 3](https://eigen.tuxfamily.org) and Emscripten. If CMake does not find Eigen, pass `-DEIGEN3_INCLUDE_DIR=<folder>`. With Emscripten activated (`source emsdk_env.sh`), this compiles the engine and puts it into `docs/engine`:
 
 ```bash
 tools/build_web.sh
 ```
 
-This builds the native and the WebAssembly version, runs the tests in both, and checks that they end a run in the same state and that `web/engine` is up to date:
+This builds the native and the WebAssembly version, runs the tests in both, and checks that they end a run in the same state and that `docs/engine` is up to date:
 
 ```bash
 tools/test_all.sh

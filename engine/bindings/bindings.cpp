@@ -1,4 +1,4 @@
-// The engine as a JavaScript class. See docs/engine.md for how to use it.
+// The engine as a JavaScript class. See notes/engine.md for how to use it.
 //
 // Arrays are returned as views of the engine's memory. A view is valid until
 // the next call to the engine, so copy it if you need it for longer.
