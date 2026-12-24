@@ -43,4 +43,4 @@ python3 tools/compare_with_ajm.py <folder with ajm.so> build/export_case
 
 ## Licence
 
-Not decided yet. AJM's own files disagree: its `LICENSE` is MIT, while the source headers say GPL.
+MIT. See [LICENSE](LICENSE).
