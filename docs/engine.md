@@ -10,11 +10,26 @@ summed over cells, with area A and perimeter P. There are no factors ½. The pre
 
 A0 does not have to equal the mean cell area. In a periodic box, a mismatch puts the whole tissue under pressure or tension that it cannot relax. An open tissue can relax it by growing or shrinking. What decides whether a confined tissue is rigid is P0 compared with the area the cells really have, P0/√(mean A). The transition is near 3.81; a regular hexagon has 3.722.
 
-Vertices move by ζ dr/dt = −∂E/∂r + noise, integrated with the Euler method. The unit of length is free. The builders make cells of the area you ask for.
+Vertices move by ζ dr/dt = −∂E/∂r + push + noise, integrated with the Euler method. The unit of length is free. The builders make cells of the area you ask for.
 
 A wound has no energy. Its margin feels only the cells behind it, and a line tension if one is set (`margin` force, parameter `wound`). The outline of an open tissue can have its own (`outline`).
 
 **Signs.** A positive junction tension pulls the two ends together. Stress is positive if tensile, pressure is −½ of its trace.
+
+## Self-propulsion
+
+Every cell has a direction n, a unit vector, and pushes itself with the force f n. The push is shared equally by the vertices of the cell, so a vertex with cells c around it feels Σ f n_c / N_c, where N_c is the number of vertices of cell c. The angle of n diffuses: ⟨Δθ²⟩ = 2 Dr t, and the correlation of n with its earlier value decays as exp(−Dr t).
+
+A periodic tissue has two vertices per cell. If all cells push the same way, it therefore moves with the speed v0 = f/(2ζ). The page has v0 as its setting. An open tissue has a few more vertices per cell and is a little slower.
+
+- Directions are random at the start. They depend on the seed but do not use up random numbers of the noise, so a passive run is not affected by them.
+- Daughters keep the direction of their parent. Fused cells get the mean direction of the cells they were made of. A new cell gets a random one.
+- Wounds and cells that are being removed do not push.
+- The push does not derive from an energy, and it is not part of the junction tensions or the cell stresses.
+
+With k_A = k_P = 1, A0 = 1 and p0 = 3.6, a tissue of 200 cells is rigid without a push. With Dr = 0.5 its cells stayed in their cages at v0 = 0.2 and moved freely at 0.6: after 400 time units, the mean square displacement was 0.08 and 4.5 cell areas. At v0 = 0.6 it was 0.5 for Dr = 2 and 16 for Dr = 0.1. These are means over six random tissues, and the order was the same in each of them. A time step of 0.005 instead of 0.02 gave the same picture in three of them.
+
+With a strong push a time step of 0.02 can be too long. At v0 around 1 cells begin to fold, most of all at the edge of an open tissue.
 
 ## Rules for the connectivity
 
@@ -62,6 +77,8 @@ engine.setTarget(0, 1.0, 3.7);                 // cell type, A0, p0
 engine.setForce('area', 'k', 0, 1.0);          // force, parameter, cell type, value
 engine.setForce('perimeter', 'k', 0, 1.0);
 engine.setForce('margin', 'wound', 0, 0.5);
+engine.setForce('propulsion', 'f', 0, 0.8);    // force per cell; v0 = f/(2 friction)
+engine.setForce('propulsion', 'Dr', 0, 0.5);
 engine.setDynamics(0.01, 1.0, 0.0);            // time step, friction, noise
 engine.run(100);
 
@@ -75,7 +92,8 @@ const tension = engine.junctionValues('tension');
 - Arrays are views of the engine's memory, valid until the next call. Copy them to keep them.
 - `connectivity()` changes only when `connectivityVersion()` does.
 - `create`, `setTarget`, `setForce`, `setFlips` and all changes by hand return an empty string, or the reason why they refused. If only a part could be done, they return an empty string and `message()` has a remark.
-- Cell quantities: `area`, `perimeter`, `shape`, `pressure`, `shear`, `energy`, `sides`. Junction quantities: `length`, `tension`.
+- Cell quantities: `area`, `perimeter`, `shape`, `pressure`, `shear`, `energy`, `speed`, `direction`, `sides`. Junction quantities: `length`, `tension`.
+- `cellVectors(name)` gives x and y per cell for `direction` (the unit vector n) and `velocity`. Velocities and speeds are those of the cell centre, averaged over the last steps of `run`, at most ten.
 
 Changes by hand. Cells and junctions are given by the ids in `cellId` and `junctionId`, and `ids` is an array:
 
@@ -93,7 +111,7 @@ Changes by hand. Cells and junctions are given by the ids in `cellId` and `junct
 
 ## Adding a force
 
-1. Derive a class from `Force` ([force.hpp](../engine/src/force.hpp)) and implement `add_forces`, `add_stress` and `energy`. Variables of its own, such as myosin, go forward in `advance`.
+1. Derive a class from `Force` ([force.hpp](../engine/src/force.hpp)) and implement `add_forces`, `add_stress` and `energy`. Variables of its own, such as myosin, go forward in `advance`. [force_propulsion.cpp](../engine/src/force_propulsion.cpp) is a short example.
 2. Register its name in `ForceCompute::add` and switch it on in the constructor of `Simulation`.
 3. Add the file to `CMakeLists.txt`.
 4. If it derives from an energy, add it to `prepare` in `test_mechanics.cpp`. The tests then check its forces and stresses against the energy.

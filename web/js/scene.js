@@ -1,4 +1,4 @@
-// A scene is everything needed to set up the page: tissue, mechanics, dynamics, view.
+// A scene is everything needed to set up the page: tissue, mechanics, activity, dynamics, view.
 // Examples, exported files and the page itself all use this one format.
 
 export const FORMAT = 'vertex-model-scene';
@@ -15,12 +15,13 @@ export function defaultScene() {
       lattice: 'random', relax: 5, shape: 'disc', seed: 1, settle: false,
     },
     mechanics: { A0: 1, p0: 3.7, kA: 1, kP: 1, woundTension: 0, outlineTension: 0 },
+    activity: { v0: 0, Dr: 0.5 },
     dynamics: { dt: 0.02, friction: 1, noise: 0, stepsPerFrame: 10 },
     flips: { enabled: true, minLength: 0.03, newLength: 0.045 },
     growth: { daughtersGrow: true, rate: 0.1, step: 1.3 },
     view: {
       cells: 'shape', junctions: 'plain', map: 'viridis', lineWidth: 1, copies: true, box: true, trails: false,
-      centres: false, graph: 'none',
+      centres: false, arrows: 'direction', graph: 'none',
     },
   };
 }
@@ -32,6 +33,7 @@ export const LIMITS = {
     seed: [0, 4294967295],
   },
   mechanics: { A0: [0.01, 400], p0: [0, 6], kA: [0, 100], kP: [0, 100], woundTension: [-5, 20], outlineTension: [-5, 20] },
+  activity: { v0: [0, 10], Dr: [0, 100] },
   dynamics: { dt: [0.0001, 0.2], friction: [0.01, 100], noise: [0, 1], stepsPerFrame: [1, 500] },
   flips: { minLength: [0.001, 0.3], newLength: [0.002, 0.5] },
   growth: { rate: [0.001, 10], step: [1.01, 4] },
@@ -41,9 +43,10 @@ export const LIMITS = {
 const CHOICES = {
   tissue: { boundary: ['periodic', 'open'], sizeBy: ['cell', 'box'], lattice: ['random', 'hexagonal'], shape: ['disc', 'rectangle'] },
   view: {
-    cells: ['plain', 'shape', 'area', 'perimeter', 'pressure', 'shear', 'energy', 'sides'],
+    cells: ['plain', 'shape', 'area', 'perimeter', 'pressure', 'shear', 'energy', 'speed', 'direction', 'sides'],
     junctions: ['plain', 'tension', 'length'],
     map: ['viridis', 'blues'],
+    arrows: ['none', 'direction', 'velocity'],
     graph: ['none', 'energy', 'shape', 'exchanges', 'msd', 'barrier', 'wound'],
   },
 };
@@ -57,7 +60,7 @@ export function readScene(source) {
   if (source.version !== VERSION) throw new Error(`Version ${source.version} of the scene format is not supported.`);
   const scene = defaultScene();
   for (const key of ['id', 'label']) if (typeof source[key] === 'string') scene[key] = source[key].slice(0, 120);
-  for (const group of ['tissue', 'mechanics', 'dynamics', 'flips', 'growth', 'view']) {
+  for (const group of ['tissue', 'mechanics', 'activity', 'dynamics', 'flips', 'growth', 'view']) {
     const given = source[group] ?? {};
     if (typeof given !== 'object') throw new Error(`"${group}" is not a group of settings.`);
     for (const [key, value] of Object.entries(given)) {

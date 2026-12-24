@@ -48,6 +48,9 @@ namespace webvm
       double goal = 1.0;      //!< Size it is growing or shrinking to
       bool leaving = false;   //!< It is being removed: it shrinks until its neighbours close the gap
 
+      Vec n{1.0, 0.0};        //!< Direction in which it pushes itself, a unit vector
+      Vec vel;                //!< Velocity of the centre, averaged over the last few steps
+
       double area = 0.0;      //!< Signed area (set by Mesh::update_geometry)
       double perim = 0.0;     //!< Perimeter (set by Mesh::update_geometry)
       Vec rc;                 //!< Centroid, inside the box (set by Mesh::update_geometry)

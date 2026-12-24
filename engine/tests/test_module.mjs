@@ -33,10 +33,16 @@ for (const boundary of ['periodic', 'open']) {
   assert.ok(Math.max(...c.cellVertices) * 2 + 1 < engine.positions().length);
   const mean = [...engine.cellValues('area')].reduce((a, b) => a + b, 0) / n;
   assert.ok(Math.abs(mean - 1) < 1e-5);
-  for (const name of ['area', 'perimeter', 'shape', 'pressure', 'shear', 'energy', 'sides']) {
+  for (const name of ['area', 'perimeter', 'shape', 'pressure', 'shear', 'energy', 'speed', 'direction', 'sides']) {
     assert.equal(engine.cellValues(name).length, n);
     assert.ok(engine.cellValues(name).every(Number.isFinite));
   }
+  const n1 = engine.cellVectors('direction').slice();
+  assert.equal(n1.length, 2 * n);
+  assert.ok(n1.every((_, i) => i % 2 || Math.abs(Math.hypot(n1[i], n1[i + 1]) - 1) < 1e-6));
+  assert.equal(engine.cellVectors('nonsense').length, 0);
+  const speed = engine.cellValues('speed').slice(), velocity = engine.cellVectors('velocity');
+  assert.ok(speed.every((v, k) => Math.abs(v - Math.hypot(velocity[2 * k], velocity[2 * k + 1])) < 1e-6));
   for (const name of ['length', 'tension']) {
     assert.equal(engine.junctionValues(name).length, c.junctionId.length);
     assert.ok(engine.junctionValues(name).every(Number.isFinite));
@@ -121,6 +127,8 @@ for (const path of process.argv.slice(3)) {
   engine.setFlips(true, 0.03, 0.045);
   engine.setForce('area', 'k', 0, c.k_area);
   engine.setForce('perimeter', 'k', 0, c.k_perimeter);
+  engine.setForce('propulsion', 'f', 0, c.push);
+  engine.setForce('propulsion', 'Dr', 0, c.Dr);
   engine.setDynamics(c.dt, 1, 0);
   assert.equal(engine.run(c.steps), c.steps);
   assert.equal(engine.status().flips, c.t1);

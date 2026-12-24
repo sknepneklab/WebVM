@@ -8,7 +8,9 @@ same tissue and does the same calculation. AJM is only imported, never changed.
 usage: compare_with_ajm.py <folder with ajm.so> <path of export_case>
 
 The energy here has no factors 1/2, so AJM gets kappa = 2 k_area,
-gamma = 2 k_perimeter and lambda = gamma P0.
+gamma = 2 k_perimeter and lambda = gamma P0. The two codes spread the push of a
+self-propelled cell differently over its vertices, but on a honeycomb the
+result is the same, with v0 in AJM half the force per cell here.
 """
 
 import json
@@ -39,7 +41,7 @@ def ajm_input(case):
             for i, r in enumerate(case["r"])],
         "faces": [
             {"id": i, "vertices": f["vertices"], "nsides": len(f["vertices"]), "outer": f["outer"], "type": "regular",
-             "A0": 0.0 if f["outer"] else case["A0"], "P0": 0.0 if f["outer"] else case["p0"] * math.sqrt(case["A0"])}
+             "n": f["n"], "A0": 0.0 if f["outer"] else case["A0"], "P0": 0.0 if f["outer"] else case["p0"] * math.sqrt(case["A0"])}
             for i, f in enumerate(case["faces"])],
     }
     if case["box"][0] > 0:
@@ -67,6 +69,11 @@ def compare(ajm, export_case, kind, cells, seed, flips, steps, folder):
     force.set_flag("perimeter", "use_cell_type")
     force.set_params("area", "regular", {"kappa": 2 * case["k_area"]})
     force.set_params("perimeter", "regular", {"gamma": gamma, "lambda": gamma * case["p0"] * math.sqrt(case["A0"])})
+
+    if case["push"] > 0:
+        force.add("self-propulsion")
+        force.set_flag("self-propulsion", "use_cell_type")
+        force.set_params("self-propulsion", "regular", {"v0": case["push"] / 2})
 
     def distance(a, b):
         d = [a.x - b[0], a.y - b[1]]
@@ -112,7 +119,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         for kind, cells, seed, flips, steps in [
                 ("periodic", 100, 1, 0, 100), ("periodic", 100, 2, 1, 1000), ("periodic", 300, 3, 1, 1000),
-                ("open", 100, 1, 0, 60), ("open", 300, 1, 0, 40)]:
+                ("honeycomb", 100, 1, 0, 200), ("open", 100, 1, 0, 60), ("open", 300, 1, 0, 40)]:
             result = compare(ajm, sys.argv[2], kind, cells, seed, flips, steps, folder)
             count = result.pop("flips")
             print(f"{kind}, {cells} cells, {count} flips: " + ", ".join(f"{k} {v:.1e}" for k, v in result.items()))

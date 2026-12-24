@@ -6,7 +6,7 @@
 import { Camera } from './camera.js';
 import { Geometry } from './geometry.js';
 import { Painter } from './gl.js';
-import { CELL_QUANTITIES, ColourScale, JUNCTION_QUANTITIES, pack } from './colour.js';
+import { ColourScale, JUNCTION_QUANTITIES, pack, shownQuantity } from './colour.js';
 
 const TRAIL_LENGTH = 90;           // frames
 const COPY_FADE = 0.62;            // how far periodic copies fade into the background
@@ -162,7 +162,7 @@ export class Viewer {
       this.junctionColours = new Uint32Array(2 * g.numJunctions);
       this.junctionWidths = new Float32Array(2 * g.numJunctions);
     }
-    const values = this.frame.cellValues, quantity = CELL_QUANTITIES[view.cells];
+    const values = this.frame.cellValues, quantity = shownQuantity(this.app.scene);
     this.cellTable = null;
     if (quantity && values?.length === g.numCells) {
       const cells = values.filter((_, k) => cellKind[k] === 0);
@@ -210,6 +210,7 @@ export class Viewer {
     if (view.box && geometry.box[0] > 0) this.#drawBox();
     if (view.trails) this.#drawTrails();
     if (view.centres) this.#drawCentres();
+    if (this.frame.cellVectors) this.#drawArrows();
     for (const paint of this.painters) paint(ink, this);
     this.app.emit('coloured');
   }
@@ -266,6 +267,44 @@ export class Viewer {
       ink.arc(x, y, 1.8, 0, 2 * Math.PI);
     }
     ink.fill();
+  }
+
+  /** The direction in which each cell pushes itself, or its velocity. */
+  #drawArrows() {
+    const { ink, camera, frame } = this, { cellKind, cellLeaving } = this.geometry.c, { centres } = this.geometry;
+    const v = frame.cellVectors, velocity = frame.arrows === 'velocity', size = camera.scale * frame.status.cellSize;
+    if (v.length !== 2 * this.geometry.numCells || size < 5) return;
+    // Velocities are drawn relative to that of a free push, so that one can see when cells are stuck.
+    // Without a push the fastest cells set the scale.
+    let unit = 1;
+    if (velocity) {
+      const speeds = Float32Array.from({ length: v.length / 2 }, (_, k) => Math.hypot(v[2 * k], v[2 * k + 1])).sort();
+      unit = this.app.scene.activity.v0 || Math.max(1e-6, speeds[Math.floor(0.95 * (speeds.length - 1))]);
+    }
+    ink.save();
+    ink.beginPath();
+    for (let k = 0; k < cellKind.length; k++) {
+      const strength = Math.min(1.5, Math.hypot(v[2 * k], v[2 * k + 1]) / unit);
+      if (cellKind[k] !== 0 || (!velocity && cellLeaving[k]) || strength * size < 2) continue;
+      const long = (velocity ? 1 : 0.55) * size * strength, angle = Math.atan2(-v[2 * k + 1], v[2 * k]), ux = Math.cos(angle), uy = Math.sin(angle);
+      const [cx, cy] = camera.toScreen(centres[2 * k], centres[2 * k + 1]), back = velocity ? 0 : 0.5;      // a velocity starts at the centre
+      const x = cx + (1 - back) * long * ux, y = cy + (1 - back) * long * uy, head = Math.min(0.2 * size, 0.45 * long);
+      ink.moveTo(cx - back * long * ux, cy - back * long * uy);
+      ink.lineTo(x, y);
+      for (const side of [-0.55, 0.55]) {
+        ink.moveTo(x, y);
+        ink.lineTo(x - head * Math.cos(angle + side), y - head * Math.sin(angle + side));
+      }
+    }
+    ink.lineCap = ink.lineJoin = 'round';
+    const width = Math.max(1, Math.min(2.5, 0.05 * size));
+    ink.strokeStyle = this.theme.paper(0.65);
+    ink.lineWidth = 2.6 * width;
+    ink.stroke();
+    ink.strokeStyle = this.theme.ink(0.95);
+    ink.lineWidth = width;
+    ink.stroke();
+    ink.restore();
   }
 
   /** Make a path of the outlines of cells, in every copy of the tissue. */

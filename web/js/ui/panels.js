@@ -2,12 +2,13 @@
 
 import { EXAMPLES } from '../../examples/index.js';
 import { REFERENCES } from '../references.js';
-import { CELL_QUANTITIES, JUNCTION_QUANTITIES } from '../view/colour.js';
+import { CELL_QUANTITIES, JUNCTION_QUANTITIES, shownQuantity } from '../view/colour.js';
 import { controls, live, metrics } from './controls.js';
 import { download, format, h } from './dom.js';
 import { GRAPHS, histogram } from './graphs.js';
 
 const p0 = '<i>p</i><sub>0</sub>', A0 = '<i>A</i><sub>0</sub>', kA = '<i>k</i><sub>A</sub>', kP = '<i>k</i><sub>P</sub>';
+const v0 = '<i>v</i><sub>0</sub>', Dr = '<i>D</i><sub>r</sub>';
 const button = (label, onclick, properties = {}) => h('button', { type: 'button', class: 'button', onclick, ...properties }, label);
 
 export function panels(app) {
@@ -57,6 +58,14 @@ export function panels(app) {
         })),
         slider('mechanics', 'kA', `Area stiffness ${kA}`, { min: 0, max: 10, step: 0.05 }),
         slider('mechanics', 'kP', `Perimeter stiffness ${kP}`, { min: 0, max: 10, step: 0.05 })),
+      section('Self-propulsion',
+        slider('activity', 'v0', `Speed ${v0}`, { min: 0, max: 1, step: 0.01, hint: 'Every cell pushes itself along a direction of its own. If all of them push the same way, the tissue moves with this speed.' }),
+        slider('activity', 'Dr', `Turning rate ${Dr}`, { min: 0, max: 3, step: 0.05, hint: `Directions turn at random. A cell forgets where it was heading after a time of about 1/${Dr}.` }),
+        h('div', { class: 'model-status' }, live(app, () => {
+          const { v0: v, Dr: rate } = app.scene.activity;
+          if (!(v > 0)) return 'The cells do not push.';
+          return rate > 0 ? `A cell keeps its direction for a time of about ${format(1 / rate)}. A tissue that moves as one gets ${format(v / rate)} far in that time.` : 'The cells never turn.';
+        }))),
       section('Free edges',
         slider('mechanics', 'woundTension', 'Line tension around wounds', { min: 0, max: 5, step: 0.05, hint: 'Acts like a purse string that pulls a wound shut.' }),
         open && slider('mechanics', 'outlineTension', 'Line tension of the outline', { min: 0, max: 5, step: 0.05 })),
@@ -80,11 +89,12 @@ export function panels(app) {
         select('view', 'junctions', 'Junctions', names(JUNCTION_QUANTITIES)),
         select('view', 'map', 'Colours for amounts', [['viridis', 'Viridis'], ['blues', 'Blues']]),
         h('label', { class: 'checkbox' }, held, 'Keep the present colour range'),
-        h('p', { class: 'help-text' }, 'Shape, area, pressure and tension have a natural reference value. They are always shown in blue below it and red above.')),
+        h('p', { class: 'help-text' }, 'Shape, area, pressure and tension have a natural reference value. They are always shown in blue below it and red above. The direction of the push only shows if the cells push themselves.')),
       section('Lines and marks',
         slider('view', 'lineWidth', 'Width of junctions', { min: 0, max: 3, step: 0.1 }),
         checkbox('view', 'trails', 'Paths of cell centres'),
         checkbox('view', 'centres', 'Cell centres'),
+        select('view', 'arrows', 'Arrows', [['none', 'None'], ['direction', 'Direction of the push'], ['velocity', 'Velocity']]),
         app.scene.tissue.boundary === 'periodic' && checkbox('view', 'box', 'Periodic box'),
         app.scene.tissue.boundary === 'periodic' && checkbox('view', 'copies', 'Periodic copies')),
       section('Graph on the picture',
@@ -108,8 +118,8 @@ export function panels(app) {
 
     const bars = histogram(app);
     panel.append(h('section', { class: 'panel-section' },
-      h('h2', {}, `Distribution: ${(CELL_QUANTITIES[app.scene.view.cells]?.label ?? 'nothing chosen').toLowerCase()}`),
-      app.scene.view.cells === 'plain' ? h('p', { class: 'help-text' }, 'Colour the cells by a quantity on the Display tab to see how it is distributed.') : bars.element));
+      h('h2', {}, `Distribution: ${(shownQuantity(app.scene)?.label ?? 'nothing chosen').toLowerCase()}`),
+      !shownQuantity(app.scene) ? h('p', { class: 'help-text' }, 'Colour the cells by a quantity on the Display tab to see how it is distributed.') : bars.element));
     app.shownGraphs.add({ element: bars.element, refresh: () => bars.fill() });
 
     for (const [key, spec] of Object.entries(GRAPHS)) {
@@ -180,8 +190,8 @@ export function panels(app) {
         ...sections.flatMap((s) => [
           h('h3', {}, s.title),
           ...(s.body ?? []).map((text) => rich('p', text)),
-          s.list && h('ul', {}, ...s.list.map((text) => rich('li', text))),
           s.tries && h('div', { class: 'tries' }, ...s.tries.map((t) => button(t.label, () => app.attempt(t)))),
+          s.list && h('ul', {}, ...s.list.map((text) => rich('li', text))),
         ])));
       if (references.length) panel.append(sources('Further reading', references));
     }
@@ -191,8 +201,11 @@ export function panels(app) {
       rich('p', `<i>E</i> = Σ<sub>cells</sub> [ ${kA} (<i>A</i> − ${A0})² + ${kP} (<i>P</i> − <i>P</i><sub>0</sub>)² ]`, { class: 'equation' }),
       rich('p', `The first term resists changes of the area <i>A</i>, because cells keep their volume and height. The second describes the cortex of the cell and adhesion between cells. Contraction favours a short perimeter, and adhesion a long one. Together they set the preferred perimeter <i>P</i><sub>0</sub> = ${p0} √${A0}.`),
       rich('p', `${A0} need not equal the area the cells really have. If it does not, a confined tissue is <b>frustrated</b>: it stays under pressure or tension.`),
-      rich('p', '<i>ζ</i> d<b>r</b><sub><i>i</i></sub>/d<i>t</i> = −∂<i>E</i>/∂<b>r</b><sub><i>i</i></sub> + noise', { class: 'equation' }),
+      rich('p', '<i>ζ</i> d<b>r</b><sub><i>i</i></sub>/d<i>t</i> = −∂<i>E</i>/∂<b>r</b><sub><i>i</i></sub> + push + noise', { class: 'equation' }),
       rich('p', 'Inertia plays no role on the scale of a cell. Every vertex moves with a velocity proportional to the force on it.'),
+      h('h3', {}, 'Self-propulsion'),
+      rich('p', `Cells can crawl over the surface they sit on. Each cell has a direction <b>n</b> and pushes itself along it with a force <i>f</i> <b>n</b>, shared equally by its vertices. A vertex feels the pushes of all cells around it.`),
+      rich('p', `<i>f</i> = 2<i>ζ</i>${v0}, because a tissue has two vertices for every cell. The angle of <b>n</b> diffuses with the constant ${Dr}. The push does not come from an energy: it is work done by the cells.`),
       h('h3', {}, 'Tension and pressure'),
       rich('p', `Each of the two cells next to a junction pulls on it with 2${kP}(<i>P</i> − <i>P</i><sub>0</sub>). The junction tension is the sum. It is positive if the junction pulls its ends together. Pressure is positive if a cell pushes outwards.`),
     ));

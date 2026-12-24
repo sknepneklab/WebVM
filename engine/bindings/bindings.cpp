@@ -245,6 +245,14 @@ namespace
         return view(_cell_values);
       }
 
+      //! x and y per cell. An unknown name gives an empty array.
+      val cell_vectors(const std::string& name)
+      {
+        if (!guarded([&] { _snapshot.cell_vectors(_sim, name, _cell_vectors); }).empty())
+          _cell_vectors.clear();
+        return view(_cell_vectors);
+      }
+
       val junction_values(const std::string& name)
       {
         if (!guarded([&] { _snapshot.junction_values(_sim, name, _junction_values); }).empty())
@@ -309,7 +317,7 @@ namespace
 
       Simulation _sim;
       Snapshot _snapshot;
-      std::vector<float> _cell_values, _junction_values;
+      std::vector<float> _cell_values, _cell_vectors, _junction_values;
       std::uint32_t _version = 0;
       bool _ready = false;
   };
@@ -348,6 +356,7 @@ EMSCRIPTEN_BINDINGS(webvm)
     .function("positions", &Engine::positions)
     .function("centres", &Engine::centres)
     .function("cellValues", &Engine::cell_values)
+    .function("cellVectors", &Engine::cell_vectors)
     .function("junctionValues", &Engine::junction_values)
     .function("status", &Engine::status)
     .function("checkMesh", &Engine::check_mesh);

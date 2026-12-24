@@ -18,9 +18,19 @@ namespace webvm
     _forces.add("area");
     _forces.add("perimeter");
     _forces.add("margin");
+    _forces.add("propulsion");
   }
 
-  void Simulation::start()
+  namespace
+  {
+    Vec random_direction(RNG& rng)
+    {
+      const double angle = 2.0*M_PI*rng.drnd();
+      return Vec(std::cos(angle), std::sin(angle));
+    }
+  }
+
+  void Simulation::start(std::uint32_t seed)
   {
     _time = 0.0;
     _steps = 0;
@@ -30,6 +40,10 @@ namespace webvm
     _growth.cell_area = _cell_size*_cell_size;
     _targets.clear();
     _topology.reset();
+    // Directions have random numbers of their own, so that they do not change the noise of a passive run.
+    RNG directions(seed ^ 0x9e3779b9u);
+    for (FH fh : _tissue.faces())
+      fh->data().n = random_direction(directions);
     set_target(0, _cell_size*_cell_size, 3.7);
     set_t1_lengths(0.03, 0.045);
     refresh();
@@ -39,21 +53,21 @@ namespace webvm
   {
     _rng = RNG(seed);
     build_periodic(_tissue, spec, _rng);
-    start();
+    start(seed);
   }
 
   void Simulation::create_open(const TissueSpec& spec, std::uint32_t seed)
   {
     _rng = RNG(seed);
     build_open(_tissue, spec, _rng);
-    start();
+    start(seed);
   }
 
   void Simulation::create(const std::vector<Vec>& points, const std::vector<std::vector<int>>& polygons, const Box& box, std::uint32_t seed)
   {
     _rng = RNG(seed);
     _tissue.build(points, polygons, box);
-    start();
+    start(seed);
   }
 
   void Simulation::set_target(int type, double A0, double p0)
@@ -101,9 +115,18 @@ namespace webvm
       _message = "The time step and the friction must be positive, and the noise must not be negative.";
       return 0;
     }
+    // Velocities of cells are averages over the last few steps. In a single step a very short junction can flutter.
+    const int start = std::max(0, n - 10);
+    std::vector<Vec> before;
     int done = 0;
     while (done < n)
     {
+      if (done == start)
+        for (FH fh : _tissue.faces())
+        {
+          before.resize(fh.idx() + 1);
+          before[fh.idx()] = fh->data().rc;
+        }
       _forces.compute();
       _message = _integrator.step(_tissue, _driver, _growth, _constraints, _rng, max_move*_cell_size);
       if (!_message.empty())
@@ -126,7 +149,16 @@ namespace webvm
         }
       }
     }
+    if (done > start)
+      measure_velocities(before, (done - start)*_integrator.dt);
     return done;
+  }
+
+  void Simulation::measure_velocities(const std::vector<Vec>& before, double time)
+  {
+    for (FH fh : _tissue.faces())
+      if (fh->is_cell())
+        fh->data().vel = (1.0/time)*_tissue.box().min_image(fh->data().rc - before[fh.idx()]);
   }
 
   //! Look for an outline that runs through itself. The constraints prevent it, unless a vertex moves too fast.
@@ -281,6 +313,7 @@ namespace webvm
     if (!fresh.valid())
       return false;
     set_preferred(fresh);
+    fresh->data().n = random_direction(_rng);
     return changed(true);
   }
 

@@ -101,7 +101,8 @@ namespace webvm
         double A0 = 1.0, p0 = 3.7;
       };
 
-      void start();
+      void start(std::uint32_t seed);
+      void measure_velocities(const std::vector<Vec>& before, double time);
       const Target& target(int type) const;
       void set_preferred(FH cell);
       void start_daughter(FH cell, double goal, bool grow);

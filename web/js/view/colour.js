@@ -1,13 +1,16 @@
 // Turning numbers into colours.
 //
 // Quantities with a natural reference value (a target, zero, the rigidity
-// transition) use two hues that meet at that value. All others use one ramp.
+// transition) use two hues that meet at that value. Directions use a ramp that
+// ends where it starts. All others use one ramp.
 
 const hex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
 
 const RAMPS = {
   viridis: ['#440154', '#482878', '#3e4a89', '#31688e', '#26828e', '#1f9e89', '#35b779', '#6dcd59', '#b4de2c', '#fde725'],
   blues: ['#e3effa', '#b6d5f8', '#84b9f3', '#519ced', '#257de0', '#1b64be', '#0f4a96', '#0b2f63'],
+  // From left (-180°) over down, right and up back to left. Up is light and down is dark, so it does not take colour vision.
+  directions: ['#3d8fc9', '#4a5bb5', '#5b3a8e', '#a9477f', '#e07b39', '#efb03c', '#ece268', '#74c08d', '#3d8fc9'],
   diverging: ['#2166ac', '#4393c3', '#92c5de', '#d1e5f0', '#f7f7f2', '#fddbc7', '#f4a582', '#d6604d', '#b2182b'],
 };
 const DARK = {
@@ -45,6 +48,8 @@ export const CELL_QUANTITIES = {
   pressure: { label: 'Pressure', symbol: 'Π', centre: () => 0, floor: (m) => 0.02 * m.kA * m.A0, note: '0', below: 'tension', above: 'pressure' },
   shear: { label: 'Shear stress', symbol: 'σ', zero: true },
   energy: { label: 'Energy', symbol: 'E', zero: true },
+  speed: { label: 'Speed', symbol: 'v', zero: true },
+  direction: { label: 'Direction of the push', cyclic: ['←', '↓', '→', '↑', '←'], unit: '°', needsPush: true },
   sides: { label: 'Number of neighbours', discrete: true },
 };
 export const JUNCTION_QUANTITIES = {
@@ -53,6 +58,12 @@ export const JUNCTION_QUANTITIES = {
 };
 
 const SIDES = { few: 3, many: 9 };
+
+/** The quantity to colour cells by at the moment, if there is any. */
+export function shownQuantity({ view, activity }) {
+  const quantity = CELL_QUANTITIES[view.cells];
+  return quantity?.needsPush && !(activity.v0 > 0) ? undefined : quantity;
+}
 
 /** A colour scale that adapts to the data, or stays put while it is held. */
 export class ColourScale {
@@ -68,12 +79,17 @@ export class ColourScale {
 
   /** Find the range that covers all but the most extreme few values. */
   adapt(values, quantity, mechanics) {
+    if (quantity !== this.quantity) this.reset();          // the old range means nothing for another quantity
     this.quantity = quantity;
     if (quantity.discrete) {
       [this.low, this.high, this.centre] = [SIDES.few, SIDES.many, 6];
       return;
     }
     this.centre = quantity.centre?.(mechanics);
+    if (quantity.cyclic) {
+      [this.low, this.high] = [-180, 180];
+      return;
+    }
     const sorted = Float32Array.from(values).filter(Number.isFinite).sort();
     if (!sorted.length || (this.held && Number.isFinite(this.low))) return;
     const at = (q) => sorted[Math.round(q * (sorted.length - 1))];
@@ -94,7 +110,7 @@ export class ColourScale {
   }
 
   table(map, dark) {
-    return ramp(this.centre !== undefined ? 'diverging' : map, dark);
+    return ramp(this.quantity.cyclic ? 'directions' : this.centre !== undefined ? 'diverging' : map, dark);
   }
 
   /** Packed colour of one value. */

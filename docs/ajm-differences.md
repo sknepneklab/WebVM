@@ -11,6 +11,7 @@ WebVM's engine started from AJM's core. The half-edge mesh, the direct T1, the a
 | Forces, areas, perimeters | below 1e-13 |
 | Positions after 1000 steps with about 60 flips (periodic) | 1.2e-12 |
 | Positions in open tissues, 40 and 60 steps without flips | 4e-13 |
+| Positions of self-propelled cells in a honeycomb, 200 steps, directions fixed | 3e-14 |
 
 Not compared with AJM: runs of open tissues with flips, because the rules at the outline differ, and wounds. The forces around wounds are checked against the energy instead. Cell stresses are checked against the energy too.
 
@@ -42,6 +43,9 @@ Not compared with AJM: runs of open tissues with flips, because the rules at the
 
 - **Division.** The daughters get A0 and P0 as in AJM with its option `use_p0`: A0 in proportion to their areas and P0 = p0√A0. The code is new. It keeps the new junctions long enough that they do not flip at once, and it can also divide along a given line and at the outline.
 - **Removal.** AJM's ingression turns a cell into a point in one step. Here the cell first shrinks and loses its sides, so that nothing jumps.
+
+- **Self-propulsion.** In AJM a vertex feels the average of v0 n over the cells around it, whatever their number of sides. Here a cell exerts the force f n in total, shared equally by its vertices. The two agree if every cell has six vertices and f = 2 v0, which is how they were compared. In a disordered tissue they differ: in AJM a cell with more sides pushes harder.
+- **Turning of the directions.** Here the angle has the variance 2 Dr t, as in ActiveLoops and in AJM's integrator `rot`. AJM's Brownian integrator uses Dr t, so its Dr corresponds to half that value here.
 
 ## Left out on purpose
 

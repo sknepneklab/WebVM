@@ -3,6 +3,7 @@
 #include "force_area.hpp"
 #include "force_margin.hpp"
 #include "force_perimeter.hpp"
+#include "force_propulsion.hpp"
 
 namespace webvm
 {
@@ -17,6 +18,8 @@ namespace webvm
       _forces[name] = std::make_unique<ForcePerimeter>();
     else if (name == "margin")
       _forces[name] = std::make_unique<ForceMargin>();
+    else if (name == "propulsion")
+      _forces[name] = std::make_unique<ForcePropulsion>();
     else
       throw std::invalid_argument("Unknown force: " + name);
   }

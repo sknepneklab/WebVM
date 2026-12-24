@@ -156,7 +156,7 @@ export class App {
       return;
     }
     this.#sendSettings();
-    if (group === 'mechanics' || key === 'noise') {
+    if (group === 'mechanics' || group === 'activity' || key === 'noise') {
       clearTimeout(this.remeasure);
       this.remeasure = setTimeout(() => this.measureAgain(), 300);
     }
@@ -194,7 +194,7 @@ export class App {
   async show() {
     const { cells, junction } = this.selection;
     await this.engine.send('show', {
-      cells: this.scene.view.cells, junctions: this.scene.view.junctions, cell: cells.size === 1 ? [...cells][0] : -1, junction,
+      cells: this.scene.view.cells, junctions: this.scene.view.junctions, arrows: this.scene.view.arrows, cell: cells.size === 1 ? [...cells][0] : -1, junction,
     });
     this.viewer.invalidate();
   }
@@ -270,7 +270,10 @@ export class App {
 
   // ------------------------------------------------------------ measurement
 
-  #runName() { return `p₀ = ${this.scene.mechanics.p0}`; }
+  #runName() {
+    const { mechanics: { p0 }, activity: { v0, Dr } } = this.scene;
+    return v0 > 0 ? `p₀ = ${p0}, v₀ = ${v0}, Dᵣ = ${Dr}` : `p₀ = ${p0}`;
+  }
 
   /** Measure displacements from here on. The finished run stays in the graph. */
   async measureAgain({ settle = false } = {}) {

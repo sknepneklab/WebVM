@@ -340,9 +340,12 @@ namespace webvm
     auto sum = cells.front()->data();
     sum.A0 = sum.P0 = sum.size = sum.girth = sum.shared = sum.goal = 0.0;
     double lost = 0.0;
+    Vec push, vel;
     for (FH fh : cells)
     {
       const auto& d = fh->data();
+      push += d.n;
+      vel += (1.0/cells.size())*d.vel;
       sum.A0 += d.A0;
       sum.P0 += d.P0;
       sum.size += d.size;
@@ -356,6 +359,9 @@ namespace webvm
     sum.P0 = std::max(0.0, sum.P0 - lost);
     sum.shared += lost;
     sum.leaving = false;
+    if (push.len() > 1e-6)                             // else they cancel, and the first one decides
+      sum.n = push.unit();
+    sum.vel = vel;
     FH cell = _tissue.merge(cells, FaceKind::Cell, reason);
     if (!cell.valid())
       return false;
@@ -513,6 +519,8 @@ namespace webvm
       d.girth = std::sqrt(d.size);
       d.shared = 0.0;
       d.leaving = false;
+      d.n = parent.n;
+      d.vel = parent.vel;
     };
     inherit(fresh, share);
     inherit(fh, 1.0 - share);

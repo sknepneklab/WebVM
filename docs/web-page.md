@@ -41,4 +41,5 @@ Removing, growing and flipping take time, so they need a running simulation. The
 - **An example:** copy a file in `web/examples`, change it and add it to `examples/index.js`. It contains the settings that differ from the defaults and the text of the guide.
 - **A setting:** add its default and limits to `scene.js`, a control to `ui/panels.js`, and pass it on in `applySettings` in `worker.js`.
 - **A quantity for colouring:** compute it in `snapshot.cpp` in the engine, and describe its name, unit and colours in `view/colour.js`.
+- **Arrows:** `cell_vectors` in `snapshot.cpp` computes them, and `#drawArrows` in `view/viewer.js` draws them.
 - **A graph:** add it to `GRAPHS` in `ui/graphs.js`.

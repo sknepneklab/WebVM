@@ -19,7 +19,7 @@ namespace webvm
 
       explicit ForceCompute(Tissue& tissue) : _tissue{tissue} { }
 
-      //! Switch a term on: "area", "perimeter" or "margin".
+      //! Switch a term on: "area", "perimeter", "margin" or "propulsion".
       void add(const std::string& name);
       void remove(const std::string& name) { _forces.erase(name); }
       Force& get(const std::string& name);

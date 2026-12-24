@@ -65,6 +65,21 @@ namespace webvm
     }
   }
 
+  void Snapshot::cell_vectors(Simulation& sim, const std::string& name, std::vector<float>& out) const
+  {
+    out.clear();
+    const bool direction = name == "direction";
+    if (!direction && name != "velocity")
+      throw std::invalid_argument("Unknown vector: " + name);
+    for (int id : cell_id)
+    {
+      FH fh = sim.tissue().face(id);
+      const Vec v = !fh->is_cell() ? Vec() : direction ? fh->data().n : fh->data().vel;
+      out.push_back(static_cast<float>(v.x));
+      out.push_back(static_cast<float>(v.y));
+    }
+  }
+
   void Snapshot::cell_values(Simulation& sim, const std::string& name, std::vector<float>& out) const
   {
     out.clear();
@@ -87,6 +102,10 @@ namespace webvm
         v = fh->is_cell() ? std::hypot(0.5*(d.stress.xx - d.stress.yy), d.stress.xy) : v;
       else if (name == "energy")
         v = fh->is_cell() ? sim.forces().energy(fh) : v;
+      else if (name == "speed")
+        v = fh->is_cell() ? d.vel.len() : v;
+      else if (name == "direction")
+        v = fh->is_cell() ? std::atan2(d.n.y, d.n.x)*180.0/M_PI : v;
       else
         throw std::invalid_argument("Unknown cell quantity: " + name);
       out.push_back(static_cast<float>(v));

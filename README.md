@@ -9,14 +9,15 @@ A vertex model for tissue mechanics that runs in the browser. The engine is C++ 
 - Makes periodic tissues, and open ones with a free edge, from the number of cells and their mean area.
 - Area and perimeter elasticity with an independent preferred area A0 and target shape index p0 = P0/√A0.
 - Overdamped dynamics, with optional noise.
+- Self-propelled cells: each one pushes itself along a direction that turns at random.
 - T1 transitions by flipping a junction, never at the outline of an open tissue.
 - Wounds that close or gape, with an optional purse string around them.
 - Changes by hand, also while the simulation runs: cut, divide, remove, grow, shrink, fuse and add cells, and push a junction through a T1.
-- Cells coloured by shape, area, perimeter, pressure, shear stress, energy or number of sides; junctions by tension or length.
+- Cells coloured by shape, area, perimeter, pressure, shear stress, energy, speed, direction of the push or number of sides; junctions by tension or length. Arrows for pushes and velocities.
 - Graphs of energy, shape, neighbour exchanges, displacement of cells and area of wounds.
-- Examples with a guide: free exploration, stiff and floppy tissues, anatomy of a T1, cutting and healing.
+- Examples with a guide: free exploration, stiff and floppy tissues, crawling cells, anatomy of a T1, cutting and healing.
 
-Still to come: self-propulsion, nematic activity with myosin, several cell types, and pages that explain the model.
+Still to come: nematic activity with myosin, several cell types, and pages that explain the model.
 
 ## Running the page
 

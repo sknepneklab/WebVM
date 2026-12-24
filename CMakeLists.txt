@@ -20,6 +20,7 @@ add_library(webvm STATIC
   engine/src/force_compute.cpp
   engine/src/force_margin.cpp
   engine/src/force_perimeter.cpp
+  engine/src/force_propulsion.cpp
   engine/src/growth.cpp
   engine/src/integrator_brownian.cpp
   engine/src/simulation.cpp
@@ -37,6 +38,7 @@ endif()
 enable_testing()
 add_executable(webvm_tests
   engine/tests/main.cpp
+  engine/tests/test_activity.cpp
   engine/tests/test_builders.cpp
   engine/tests/test_editing.cpp
   engine/tests/test_mechanics.cpp

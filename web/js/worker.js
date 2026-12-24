@@ -13,7 +13,7 @@ let running = false;
 let waiting = false;               // a frame is on its way to the page
 let scheduled = false;
 let stepsPerFrame = 10;
-let shown = { cells: 'plain', junctions: 'plain', cell: -1, junction: -1 };
+let shown = { cells: 'plain', junctions: 'plain', arrows: 'none', cell: -1, junction: -1 };
 let sentVersion = -1;
 let tissueNumber = 0;
 let msPerStep = 0.1;
@@ -32,6 +32,12 @@ function mark() {
   tracker.mark(cellId, cellKind, engine.centres(), box(), engine.status().time);
 }
 
+/** Let every cell push itself so hard that a tissue in which all push the same way moves with speed v0. */
+function push(v0) {
+  // The push of a cell has to move two vertices, since a sheet with three junctions at each vertex has two per cell.
+  refuse(engine.setForce('propulsion', 'f', 0, 2 * settings.dynamics.friction * v0));
+}
+
 function applySettings() {
   const { mechanics, dynamics, flips } = settings;
   refuse(engine.setTarget(0, mechanics.A0, mechanics.p0));
@@ -40,15 +46,18 @@ function applySettings() {
   refuse(engine.setForce('margin', 'wound', 0, mechanics.woundTension));
   refuse(engine.setForce('margin', 'outline', 0, mechanics.outlineTension));
   refuse(engine.setFlips(flips.enabled, flips.minLength, flips.newLength));
+  push(settings.activity.v0);
+  refuse(engine.setForce('propulsion', 'Dr', 0, settings.activity.Dr));
   engine.setGrowthRate(settings.growth.rate);
   engine.setDynamics(dynamics.dt, dynamics.friction, dynamics.noise);
   stepsPerFrame = dynamics.stepsPerFrame;
 }
 
-/** Let the tissue come to rest without noise. Gives up quietly after a while: a floppy tissue relaxes slowly. */
+/** Let the tissue come to rest without noise and with cells that do not push. Gives up quietly after a while: a floppy tissue relaxes slowly. */
 function settle(longest = 400) {
   const { dt, friction, noise } = settings.dynamics;
   engine.setDynamics(dt, friction, 0);
+  push(0);
   const chunk = Math.max(1, Math.round(5 / dt));
   let before = engine.status().energy;
   for (let t = 0; t < longest; t += 5) {
@@ -58,6 +67,7 @@ function settle(longest = 400) {
     before = now;
   }
   engine.setDynamics(dt, friction, noise);
+  push(settings.activity.v0);
 }
 
 function woundArea() {
@@ -85,6 +95,10 @@ function sendFrame(extra = {}) {
   frame.centres = take(engine.centres());
   if (shown.cells !== 'plain') frame.cellValues = take(engine.cellValues(shown.cells));
   if (shown.junctions !== 'plain') frame.junctionValues = take(engine.junctionValues(shown.junctions));
+  if (shown.arrows === 'velocity' || (shown.arrows === 'direction' && settings.activity.v0 > 0)) {
+    frame.arrows = shown.arrows;
+    frame.cellVectors = take(engine.cellVectors(shown.arrows));
+  }
   frame.meanShape = cellMean(engine.cellValues('shape'), engine.connectivity().cellKind);
   frame.msd = tracker.update(engine.connectivity().cellId, engine.connectivity().cellKind, engine.centres());
   frame.markedAt = tracker.start;
@@ -186,7 +200,8 @@ const commands = {
     const table = {
       id: [...cellId], wound: [...cellKind], x: [...cellId].map((_, k) => centres[2 * k]), y: [...cellId].map((_, k) => centres[2 * k + 1]),
     };
-    for (const name of ['area', 'perimeter', 'shape', 'sides', 'pressure', 'shear', 'energy']) table[name] = [...engine.cellValues(name)];
+    const pushes = settings.activity.v0 > 0;
+    for (const name of ['area', 'perimeter', 'shape', 'sides', 'pressure', 'shear', 'energy', 'speed', ...(pushes ? ['direction'] : [])]) table[name] = [...engine.cellValues(name)];
     return table;
   },
 };

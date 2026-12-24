@@ -10,7 +10,7 @@ import { updateLegends } from './ui/legend.js';
 import { panels } from './ui/panels.js';
 import { Sidebar } from './ui/sidebar.js';
 import { makeTools } from './tools/index.js';
-import { CELL_QUANTITIES } from './view/colour.js';
+import { shownQuantity } from './view/colour.js';
 
 function start() {
   const app = new App();
@@ -101,7 +101,7 @@ function overPicture(app) {
   // Colour bars
   let lastLegend = 0;
   app.on('coloured', () => {
-    const now = performance.now(), key = `${app.scene.view.cells}|${app.scene.view.junctions}|${app.scene.view.map}|${app.viewer.dark}`;
+    const now = performance.now(), key = `${app.scene.view.cells}|${app.scene.view.junctions}|${app.scene.view.map}|${app.scene.activity.v0 > 0}|${app.viewer.dark}`;
     if (key === app.legendKey && app.running && now - lastLegend < 250) return;
     app.legendKey = key;
     lastLegend = now;
@@ -139,9 +139,9 @@ function overPicture(app) {
     if (!show) return;
     const points = g.polygon(p.cell), wound = g.c.cellKind[p.cell] === 1;
     const { area, perimeter } = polygonSize(points);
-    const { view } = app.scene, quantity = CELL_QUANTITIES[view.cells], value = app.frame.cellValues?.[p.cell];
+    const { view } = app.scene, quantity = shownQuantity(app.scene), value = app.frame.cellValues?.[p.cell];
     const rows = [['area', format(area)], ['shape index', (perimeter / Math.sqrt(area)).toFixed(2)], [wound ? 'sides' : 'neighbours', String(points.length)]];
-    if (!wound && quantity && Number.isFinite(value) && !['area', 'shape', 'sides'].includes(view.cells)) rows.unshift([quantity.label.toLowerCase(), format(value)]);
+    if (!wound && quantity && Number.isFinite(value) && !['area', 'shape', 'sides'].includes(view.cells)) rows.unshift([quantity.label.toLowerCase(), format(value) + (quantity.unit ?? '')]);
     box.replaceChildren(h('div', { class: 'hover-card__title' }, wound ? 'Wound' : `Cell ${g.c.cellId[p.cell]}`),
       ...rows.map(([name, text]) => h('div', {}, h('strong', {}, text), ` ${name}`)));
     const { width, height } = app.viewer.camera;

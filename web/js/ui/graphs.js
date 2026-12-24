@@ -1,6 +1,6 @@
 // The graphs of the page and the record of values behind them.
 
-import { CELL_QUANTITIES, unpack } from '../view/colour.js';
+import { shownQuantity, unpack } from '../view/colour.js';
 import { BarGraph, LineGraph } from './graph.js';
 
 const MOST = 1200;                 // samples kept; beyond that every second one is dropped
@@ -41,6 +41,12 @@ export class History {
   }
 }
 
+/** Names of runs without the settings that all of them share. */
+function shortNames(names) {
+  const parts = names.map((name) => name.split(', '));
+  return parts.map((own, i) => own.filter((part) => !parts.every((other) => other.includes(part))).join(', ') || names[i]);
+}
+
 export const GRAPHS = {
   energy: {
     label: 'Energy per cell',
@@ -66,8 +72,8 @@ export const GRAPHS = {
     }),
     fill: (graph, app) => {
       const { x, y } = app.history.column('msd', app.frame?.markedAt);
-      const start = app.frame?.markedAt ?? 0;
-      graph.set([...app.pastRuns.map((run) => ({ ...run, past: true })), { x: x.map((t) => t - start), y, name: app.measured }]);
+      const start = app.frame?.markedAt ?? 0, names = shortNames([...app.pastRuns.map((run) => run.name), app.measured]);
+      graph.set([...app.pastRuns.map((run, i) => ({ ...run, name: names[i], past: true })), { x: x.map((t) => t - start), y, name: names.at(-1) }]);
     },
   },
   wound: {
@@ -93,7 +99,7 @@ export const GRAPHS = {
 export function histogram(app) {
   const graph = new BarGraph('Distribution over cells', {});
   graph.fill = () => {
-    const name = app.scene.view.cells, quantity = CELL_QUANTITIES[name], values = app.frame?.cellValues, kind = app.viewer.geometry.c?.cellKind;
+    const quantity = shownQuantity(app.scene), values = app.frame?.cellValues, kind = app.viewer.geometry.c?.cellKind;
     if (!quantity || !values || values.length !== kind?.length) return graph.set([]);
     const cells = values.filter((v, k) => kind[k] === 0 && Number.isFinite(v)), scale = app.viewer.cellScale, colours = app.viewer.cellTable;
     if (!cells.length || !colours) return graph.set([]);
@@ -102,6 +108,8 @@ export function histogram(app) {
       low = Math.min(...cells) - 0.5;
       high = Math.max(...cells) + 0.5;
       n = high - low;
+    } else if (quantity.cyclic) {
+      [low, high, n] = [-180, 180, 18];
     } else {
       low = cells.reduce((a, b) => Math.min(a, b));
       high = cells.reduce((a, b) => Math.max(a, b));
@@ -113,7 +121,7 @@ export function histogram(app) {
       return { from, to, count: 0, colour: unpack(scale.colour((from + to) / 2, colours)) };
     });
     for (const v of cells) bars[Math.min(n - 1, Math.floor(((v - low) / (high - low)) * n))].count++;
-    graph.set(bars, { xLabel: quantity.label.toLowerCase(), discrete: quantity.discrete });
+    graph.set(bars, { xLabel: quantity.label.toLowerCase() + (quantity.unit ? ` (${quantity.unit})` : ''), discrete: quantity.discrete });
   };
   return graph;
 }

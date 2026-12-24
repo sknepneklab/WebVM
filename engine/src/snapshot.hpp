@@ -35,8 +35,13 @@ namespace webvm
     void update_connectivity(Simulation& sim);
     void update_positions(Simulation& sim);
 
-    //! One value per cell: area, perimeter, shape, pressure, shear, energy or sides. Wounds get NaN if it has no meaning.
+    //! One value per cell: area, perimeter, shape, pressure, shear, energy, speed, direction or sides. Wounds get NaN if it has no meaning.
+    /*! direction is that of the push, in degrees from the x axis. */
     void cell_values(Simulation& sim, const std::string& name, std::vector<float>& out) const;
+
+    //! x and y per cell: direction (in which it pushes itself) or velocity. Wounds get zero.
+    /*! The velocity is that of the centre, averaged over the last few steps. */
+    void cell_vectors(Simulation& sim, const std::string& name, std::vector<float>& out) const;
 
     //! One value per junction: length or tension.
     void junction_values(Simulation& sim, const std::string& name, std::vector<float>& out) const;

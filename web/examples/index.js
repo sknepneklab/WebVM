@@ -7,9 +7,10 @@
 //     tries   buttons: { label, set: { 'mechanics.p0': 3.4 }, run(app) }. set changes settings, run does anything else
 //   open(app)   optional, called once the tissue is there
 
+import crawling from './crawling.js';
 import free from './free.js';
 import rigidity from './rigidity.js';
 import t1 from './t1.js';
 import wound from './wound.js';
 
-export const EXAMPLES = [free, rigidity, t1, wound];
+export const EXAMPLES = [free, rigidity, crawling, t1, wound];

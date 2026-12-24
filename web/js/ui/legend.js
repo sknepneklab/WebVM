@@ -1,12 +1,12 @@
 // The colour bars on the picture, and the same bars in an exported picture.
 
-import { CELL_QUANTITIES, JUNCTION_QUANTITIES, unpack } from '../view/colour.js';
+import { JUNCTION_QUANTITIES, shownQuantity, unpack } from '../view/colour.js';
 import { $, format, h } from './dom.js';
 
 /** What is coloured at the moment: [{ quantity, scale, colours, line }]. */
 function active(app) {
   const { view } = app.scene, { viewer } = app, list = [];
-  if (viewer.cellTable) list.push({ quantity: CELL_QUANTITIES[view.cells], scale: viewer.cellScale, colours: viewer.cellTable });
+  if (viewer.cellTable) list.push({ quantity: shownQuantity(app.scene), scale: viewer.cellScale, colours: viewer.cellTable });
   if (viewer.junctionTable) list.push({ quantity: JUNCTION_QUANTITIES[view.junctions], scale: viewer.junctionScale, colours: viewer.junctionTable, line: true });
   return list;
 }
@@ -14,6 +14,7 @@ function active(app) {
 const gradient = (colours) => `linear-gradient(to right, ${Array.from({ length: 17 }, (_, i) => unpack(colours[Math.min(255, i * 16)])).join(', ')})`;
 
 function labels({ quantity, scale }) {
+  if (quantity.cyclic) return quantity.cyclic;
   if (scale.centre === undefined) return [format(scale.low), '', format(scale.high)];
   return [format(scale.low), format(scale.centre), format(scale.high)];
 }
@@ -25,10 +26,9 @@ export function updateLegends(app) {
     if (quantity.discrete)
       return h('div', { class: 'legend' }, title, h('div', { class: 'legend__steps' }, ...[4, 5, 6, 7, 8].map((n) =>
         h('div', {}, h('i', { style: `background:${unpack(scale.colour(n, colours))}` }), n === 4 ? '≤4' : n === 8 ? '≥8' : String(n)))));
-    const [low, middle, high] = labels(item);
     return h('div', { class: 'legend' }, title,
       h('div', { class: `legend__bar${line ? ' legend__bar--line' : ''}`, style: `background:${gradient(colours)}` }),
-      h('div', { class: 'legend__labels' }, h('span', {}, low), h('span', {}, middle), h('span', {}, high)),
+      h('div', { class: 'legend__labels' }, ...labels(item).map((text) => h('span', {}, text))),
       quantity.below && h('div', { class: 'legend__words' }, h('span', {}, quantity.below), h('span', {}, quantity.above)));
   }));
 }
@@ -66,13 +66,14 @@ export function drawLegends(ink, app, canvas, ratio) {
     ink.font = `11px ${font}`;
     const marks = quantity.discrete ? ['≤4', '6', '≥8'] : labels(item);
     marks.forEach((mark, i) => {
-      ink.textAlign = ['left', 'center', 'right'][i];
-      ink.fillText(mark, 22 + 90 * i, y + 37);
+      ink.textAlign = i === 0 ? 'left' : i === marks.length - 1 ? 'right' : 'center';
+      ink.fillText(mark, 22 + (180 * i) / (marks.length - 1), y + 37);
     });
     y += 60;
   }
-  const { mechanics } = app.scene, s = app.frame.status;
-  const line = `Vertex Model Explorer · ${s.cells} cells · p₀ = ${mechanics.p0} · A₀ = ${mechanics.A0} · t = ${s.time.toFixed(1)}`;
+  const { mechanics, activity } = app.scene, s = app.frame.status;
+  const push = activity.v0 > 0 ? ` · v₀ = ${activity.v0} · Dᵣ = ${activity.Dr}` : '';
+  const line = `Vertex Model Explorer · ${s.cells} cells · p₀ = ${mechanics.p0} · A₀ = ${mechanics.A0}${push} · t = ${s.time.toFixed(1)}`;
   ink.font = `11px ${font}`;
   ink.textAlign = 'left';
   const w = ink.measureText(line).width;

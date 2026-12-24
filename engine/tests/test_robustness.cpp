@@ -13,6 +13,7 @@ namespace
   {
     bool periodic;
     double A0, p0, temperature, purse;
+    double push = 0.0;                                 // force per cell; twice the speed of a tissue that moves as one
   };
 
   //! Run with a cut now and then. Every 20 steps the mesh must be sound and no cell folded.
@@ -29,6 +30,8 @@ namespace
     sim.forces().get("perimeter").set("k", 0, 0.4);
     sim.forces().get("margin").set("wound", 0, c.purse);
     sim.integrator().temperature = c.temperature;
+    sim.forces().get("propulsion").set("f", 0, c.push);
+    sim.forces().get("propulsion").set("Dr", 0, 0.5);
     RNG rng(seed);
     int folded = 0;
     for (int k = 0; k < 125; k++)
@@ -64,6 +67,15 @@ TEST("periodic tissues survive cuts and noise when soft") { soak_all(true, 3.9);
 TEST("open tissues survive cuts and noise when tense") { soak_all(false, 3.0); }
 TEST("open tissues survive cuts and noise near the transition") { soak_all(false, 3.7); }
 TEST("open tissues survive cuts and noise when soft") { soak_all(false, 3.9); }
+
+TEST("tissues survive cuts while their cells push themselves")
+{
+  for (bool periodic : {true, false})
+    for (double p0 : {3.4, 3.7, 3.9})
+      for (double push : {0.4, 0.8})
+        for (std::uint32_t seed = 1; seed <= 2; seed++)
+          soak({periodic, 1.0, p0, 0.0, 0.3, push}, seed);
+}
 
 TEST("lasting flips count changes of contact, not flips back and forth")
 {
