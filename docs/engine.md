@@ -10,11 +10,33 @@ summed over cells, with area A and perimeter P. There are no factors ½. The pre
 
 A0 does not have to equal the mean cell area. In a periodic box, a mismatch puts the whole tissue under pressure or tension that it cannot relax. An open tissue can relax it by growing or shrinking. What decides whether a confined tissue is rigid is P0 compared with the area the cells really have, P0/√(mean A). The transition is near 3.81; a regular hexagon has 3.722.
 
-Vertices move by ζ dr/dt = −∂E/∂r + push + noise, integrated with the Euler method. The unit of length is free. The builders make cells of the area you ask for.
+Vertices move by ζ dr/dt = −∂E/∂r + push + noise, integrated with the Euler method. This is dry friction, with a surface that does not move. [Wet friction](#wet-friction) is the alternative. The unit of length is free. The builders make cells of the area you ask for.
 
 A wound has no energy. Its margin feels only the cells behind it, and a line tension if one is set (`margin` force, parameter `wound`). The outline of an open tissue can have its own (`outline`).
 
 **Signs.** A positive junction tension pulls the two ends together. Stress is positive if tensile, pressure is −½ of its trace.
+
+## Wet friction
+
+Cells that rub against each other drag their neighbours along. The velocities v of the vertices then solve D v = F, where F are the forces and D collects four kinds of friction:
+
+| Friction | Force | Between |
+|---|---|---|
+| surface, ζ | ζ v_i | every vertex and the surface |
+| contact, ζ_c | ζ_c (V_c − V_d) | two cells that share a junction |
+| side, ζ_s | ζ_s (v_i − v_j) | the two ends of a junction |
+| shape, η | (η/n_c)(v_i − V_c) | a vertex and its cell |
+
+V_c is the mean velocity of the n_c vertices of cell c. The model is that of AJM's integrator `rel_velocity_wet`, with the coefficients `gamma`, `zeta_cell`, `zeta_vertex` and `eta_shape`. They can differ between cell types. A junction gets the mean of its two cells for the contact, and for the side the mean over the cells at its two ends.
+
+- Contact friction alone does not damp changes of shape that leave the mean velocity of a cell as it is. Such a run is refused.
+- If nothing holds the tissue (no surface friction and no fixed vertex), the mean velocity of its vertices is zero and a net force has no effect.
+- There is no noise. Random forces would have to be correlated between vertices.
+- The smaller η is, the smaller the time step has to be.
+
+**Viscous stress.** Friction between and inside cells gives each cell a stress, the derivative of half the dissipated power with respect to a velocity gradient, divided by the area. It is AJM's `rayleigh` stress, but only its symmetric part. It is not part of `stress`. With `inMyosin`, the myosin feels the sum of both, as with `full_stress` in AJM.
+
+**Solver.** D depends on the connectivity but not on positions. The equations are solved by conjugate gradients to a relative error of 1e-10. The preconditioner is a sparse factorisation of a larger but much sparser matrix, in which the mean velocities of the cells are unknowns of their own. It is kept while the connectivity stays the same, and for a few T1s longer. For 2000 cells with about one flip per step, a step takes about 10 ms in the browser, against 2 ms with dry friction.
 
 ## Self-propulsion
 
@@ -30,6 +52,67 @@ A periodic tissue has two vertices per cell. If all cells push the same way, it 
 With k_A = k_P = 1, A0 = 1 and p0 = 3.6, a tissue of 200 cells is rigid without a push. With Dr = 0.5 its cells stayed in their cages at v0 = 0.2 and moved freely at 0.6: after 400 time units, the mean square displacement was 0.08 and 4.5 cell areas. At v0 = 0.6 it was 0.5 for Dr = 2 and 16 for Dr = 0.1. These are means over six random tissues, and the order was the same in each of them. A time step of 0.005 instead of 0.02 gave the same picture in three of them.
 
 With a strong push a time step of 0.02 can be too long. At v0 around 1 cells begin to fold, most of all at the edge of an open tissue.
+
+## Active stress and myosin
+
+Every cell carries the active stress
+
+σ = −ζ Q, with Q = Σ w t t / Σ w − ½ I
+
+summed over its sides, where t is the unit vector along a side. The weight w sets the axis of the cell: the length of the side (the axis is that of the cell shape), its myosin, or the product of both. With ζ < 0 a cell contracts along its axis, with ζ > 0 it extends. A side with cells c and d on its left and right passes ½ (σ_c − σ_d)·(e_z × l) on to each of its two ends, as for a pressure.
+
+Each cell has its own myosin m on its own side of a junction. With the feedback on, it follows the stress:
+
+dm/dt = (m0 (t·n)² − m)/τ
+
+Here n is the axis along which the stress is most tensile. The stress is the mean over the cell and the cells of its type up to a number of neighbour shells away, two by default. It contains the elastic and the active part and, if you wish, the viscous one. After a flip the new side starts with the value that belongs to the stress of its cell just before the flip.
+
+- Without the feedback, the myosin of a side stays as it is, and new sides still get the value above.
+- At the start the myosin lies along x, m = m0 (t·x)², or it is m0/2 on every side.
+- A cell without any weight, for example without myosin, has Q = 0.
+- Cells that are being removed have no active stress.
+
+**Cell types.** Type 0 is passive on the page, type 1 active. The engine takes any number of types, each with its own values for all parameters.
+
+**Holding the outline.** The vertices on the outline of an open tissue can be kept where they are.
+
+### The streak
+
+A disc of 2000 cells with a held outline, k_A = 1, k_P = 0.1, p0 = 4.0, ζ = −1, τ = 20 and two shells, all with friction 1. The active cells form a crescent that is 9 cell sizes wide and 2.6 high (standard deviations of their positions). After 1000 time units it was higher than wide for 11 of 12 random tissues, with a width between 2.4 and 3.9 and a height between 3.9 and 4.9. In the other one it was still 4.6 wide and 3.9 high.
+
+The example uses the seed with the straightest streak, 2.35 wide and 4.9 high. Runs of the same tissue with one thing changed:
+
+| Change | Width | Height |
+|---|---|---|
+| None | 2.4 | 4.9 |
+| No feedback | 8.4 | 3.1 |
+| No T1s | 7.5 | 2.2 |
+| ζ = +0.6 | 8.7 | 2.8 |
+| Axis from the shape | 8.8 | 2.6 |
+| Every cell follows only its own stress | 3.5 | 4.2 |
+| Even myosin at the start | 6.3 | 4.4 |
+| p0 = 3.7 | 5.2 | 2.5 |
+
+These runs have a time step of 0.05. In one tissue a step of 0.02 gave the same streak; 0.1 is too long.
+
+With wet friction only (ζ_c = 1, η = 3, viscous stress in the feedback) the flow goes up through the middle of the disc and back along both sides. At time 75 the fastest flow in the upper part of the disc, more than 8 cell sizes above the centre, was about 0.3 of the fastest anywhere. With dry friction it was 0.08 at time 60. After 300 time units four tissues had these streaks, with a time step of 0.1:
+
+| Seed | Width | Height |
+|---|---|---|
+| 1 | 3.1 | 5.0 |
+| 2 | 2.7 | 5.2 |
+| 3 | 2.5 | 4.8 |
+| 11 | 4.2 | 4.5, bent |
+
+The example uses seed 3 for this.
+
+## Flow and deformation
+
+**Flow.** Cells jiggle much faster than the tissue flows. Every cell keeps a running mean of its velocity, over a time set by `setMemory`. The velocity at a point is the mean over the cells around it with Gaussian weights. The divergence and the rotation come from the exact gradient of that field.
+
+**Deformation.** A tissue changes its shape because its cells do, or because they change neighbours. The statistics of Graner et al. (Eur. Phys. J. E 25, 349, 2008) tell both apart by following the links between the centres of neighbouring cells. The engine compares states of the tissue one time unit apart and gives for each cell, or for squares with several cells, the strain U of the links, their total rate of deformation V and the part P of it that is due to changes of neighbours. Approximately V = dU/dt + P. For a group of cells that turns or deforms a lot, the two sides can differ by 10 to 20 per cent. [graner.hpp](../engine/src/graner.hpp) has the formulas.
+
+`deformation(activeOnly)` gives the sums over time since `startMeasuring()`.
 
 ## Rules for the connectivity
 
@@ -79,7 +162,9 @@ engine.setForce('perimeter', 'k', 0, 1.0);
 engine.setForce('margin', 'wound', 0, 0.5);
 engine.setForce('propulsion', 'f', 0, 0.8);    // force per cell; v0 = f/(2 friction)
 engine.setForce('propulsion', 'Dr', 0, 0.5);
+engine.setForce('nematic', 'zeta', 1, -1.0);   // active stress of cells of type 1
 engine.setDynamics(0.01, 1.0, 0.0);            // time step, friction, noise
+engine.setWet({ enabled: true, contact: 1, side: 0, shape: 1, inMyosin: true });     // the friction above is then that with the surface
 engine.run(100);
 
 const { cellStart, cellVertices } = engine.connectivity();
@@ -91,9 +176,25 @@ const tension = engine.junctionValues('tension');
 - Creating a tissue resets A0, p0 and the flip lengths, but keeps the stiffnesses and the time step.
 - Arrays are views of the engine's memory, valid until the next call. Copy them to keep them.
 - `connectivity()` changes only when `connectivityVersion()` does.
-- `create`, `setTarget`, `setForce`, `setFlips` and all changes by hand return an empty string, or the reason why they refused. If only a part could be done, they return an empty string and `message()` has a remark.
-- Cell quantities: `area`, `perimeter`, `shape`, `pressure`, `shear`, `energy`, `speed`, `direction`, `sides`. Junction quantities: `length`, `tension`.
+- `create`, `setTarget`, `setForce`, `setWet`, `setFlips` and all changes by hand return an empty string, or the reason why they refused. If only a part could be done, they return an empty string and `message()` has a remark.
+- Cell quantities: `area`, `perimeter`, `shape`, `pressure`, `shear`, `energy`, `speed`, `direction`, `sides`, `type`, `myosin`, `alignment` (how clear the axis of the active stress is, 0 to 1), `divergence`, `rotation`. Junction quantities: `length`, `tension`, `myosin` (the mean of both sides).
 - `cellVectors(name)` gives x and y per cell for `direction` (the unit vector n) and `velocity`. Velocities and speeds are those of the cell centre, averaged over the last steps of `run`, at most ten.
+
+For active cells, flow and deformation:
+
+| Function | Effect |
+|---|---|
+| `setTypes(ids, type)` | Change the type of cells |
+| `crescent(outer, inner, separation)` | Ids of the cells inside one circle and outside another, whose centre is further up. In units of the radius of the tissue |
+| `holdOutline(on)` | Keep the outline of an open tissue in place |
+| `setMyosin({ feedback, tau, shells, power })`, `setMostMyosin(type, m0)` | How myosin follows the stress |
+| `startMyosin('x')`, `startMyosin('even')` | Give all sides their first myosin |
+| `setMemory(time)`, `startMeasuring()` | Time over which flow and rates are averaged; start again from the present state |
+| `flowGrid(spacing, width)` | Velocities on a grid |
+| `tensors(name, size)` | `stress`, `active`, `viscous`, `strain`, `rate` or `rearrangement`, as x, y, xx, xy, yy, for squares of this size or, with 0, for each cell |
+| `deformation(activeOnly)` | `total`, `rearranged` and `cells`, each as xx, xy, yy |
+
+`state()` gives everything another program needs to go on, in full precision: `r` and `fixed` per vertex; `kind` (0 cell, 1 wound, 2 outside), `type`, `A0`, `P0` and `direction` per face; `start` and `vertices` as in `connectivity()`, but with vertices counted without gaps; `myosin` per side.
 
 Changes by hand. Cells and junctions are given by the ids in `cellId` and `junctionId`, and `ids` is an array:
 
@@ -111,7 +212,7 @@ Changes by hand. Cells and junctions are given by the ids in `cellId` and `junct
 
 ## Adding a force
 
-1. Derive a class from `Force` ([force.hpp](../engine/src/force.hpp)) and implement `add_forces`, `add_stress` and `energy`. Variables of its own, such as myosin, go forward in `advance`. [force_propulsion.cpp](../engine/src/force_propulsion.cpp) is a short example.
+1. Derive a class from `Force` ([force.hpp](../engine/src/force.hpp)) and implement `add_forces`, `add_stress` and `energy`. Variables of its own, such as directions, go forward in `advance`. If a force first needs something from every cell, it works that out in `prepare`, as [force_nematic.cpp](../engine/src/force_nematic.cpp) does. [force_propulsion.cpp](../engine/src/force_propulsion.cpp) is a short example.
 2. Register its name in `ForceCompute::add` and switch it on in the constructor of `Simulation`.
 3. Add the file to `CMakeLists.txt`.
 4. If it derives from an energy, add it to `prepare` in `test_mechanics.cpp`. The tests then check its forces and stresses against the energy.

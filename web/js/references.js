@@ -6,5 +6,10 @@ export const REFERENCES = {
   barton2017: ['Barton, Henkes, Weijer & Sknepnek, “Active vertex model for cell-resolution description of epithelial tissue mechanics”, PLoS Comput. Biol. 13, e1005569 (2017)', '10.1371/journal.pcbi.1005569'],
   fletcher2014: ['Fletcher, Osterfield, Baker & Shvartsman, “Vertex models of epithelial morphogenesis”, Biophys. J. 106, 2291 (2014)', '10.1016/j.bpj.2013.11.4498'],
   tetley2019: ['Tetley, Staddon, Heller, Hoppe, Banerjee & Mao, “Tissue fluidity promotes epithelial wound healing”, Nat. Phys. 15, 1195 (2019)', '10.1038/s41567-019-0618-1'],
+  lin2023: ['Lin, Merkel & Rupprecht, “Structure and rheology in vertex models under cell-shape-dependent active stresses”, Phys. Rev. Lett. 130, 058202 (2023)', '10.1103/PhysRevLett.130.058202'],
+  sknepnek2023: ['Sknepnek, Djafer-Cherif, Chuai, Weijer & Henkes, “Generating active T1 transitions through mechanochemical feedback”, eLife 12, e79862 (2023)', '10.7554/eLife.79862'],
+  rozbicki2015: ['Rozbicki, Chuai, Karjalainen, Song, Sang, Martin, Knölker, MacDonald & Weijer, “Myosin-II-mediated cell shape changes and cell intercalation contribute to primitive streak formation”, Nat. Cell Biol. 17, 397 (2015)', '10.1038/ncb3138'],
+  serra2023: ['Serra, Serrano Nájera, Chuai, Plum, Santhosh, Spandan, Weijer & Mahadevan, “A mechanochemical model recapitulates distinct vertebrate gastrulation modes”, Sci. Adv. 9, eadh8152 (2023)', '10.1126/sciadv.adh8152'],
+  graner2008: ['Graner, Dollet, Raufaste & Marmottant, “Discrete rearranging disordered patterns, part I: Robust statistical tools in two or three dimensions”, Eur. Phys. J. E 25, 349 (2008)', '10.1140/epje/i2007-10298-8'],
   alt2017: ['Alt, Ganguly & Salbreux, “Vertex models: from cell mechanics to tissue morphogenesis”, Phil. Trans. R. Soc. B 372, 20150520 (2017)', '10.1098/rstb.2015.0520'],
 };

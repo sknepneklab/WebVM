@@ -18,6 +18,59 @@ function make(options) {
   return engine;
 }
 
+// Wet friction.
+{
+  const engine = make({ boundary: 'open', cells: 150, seed: 2 });
+  engine.setTarget(0, 1.0, 3.7);
+  engine.setDynamics(0.01, 0, 0);
+  assert.equal(engine.run(1), 0);
+  assert.match(engine.message(), /friction/);
+  assert.notEqual(engine.setWet({ shape: -1 }), '');
+  assert.notEqual(engine.setWet({ tolerance: 0 }), '');
+  assert.equal(engine.setWet({ enabled: true, contact: 1, shape: 0 }), '');
+  assert.equal(engine.run(1), 0);
+  assert.match(engine.message(), /shape/);
+  assert.equal(engine.setWet({ shape: 1, tolerance: 1e-8, inMyosin: true }), '');
+  const before = engine.status().energy;
+  assert.equal(engine.run(200), 200);
+  assert.ok(engine.status().energy < before);
+  const viscous = engine.tensors('viscous', 0).slice();
+  assert.equal(viscous.length, 5 * 150);
+  assert.ok(viscous.some((x, i) => i % 5 > 1 && x !== 0));
+  assert.equal(engine.setWet({ enabled: false }), '');
+  engine.update();
+  assert.ok(engine.tensors('viscous', 0).every((x, i) => i % 5 < 2 || x === 0));
+  engine.delete();
+}
+
+// Large enough to run out of a small stack.
+for (const cells of [1500, 5000]) {
+  const engine = make({ boundary: 'periodic', cells, seed: 2 });
+  engine.setDynamics(0.01, 0, 0);
+  assert.equal(engine.setWet({ enabled: true, contact: 1, shape: 1 }), '');
+  assert.equal(engine.run(5), 5);
+  engine.delete();
+}
+
+// The state for other programs.
+for (const boundary of ['periodic', 'open']) {
+  const engine = make({ boundary, cells: 100, seed: 4 });
+  engine.setTarget(0, 1.2, 3.7);
+  engine.holdOutline(true);
+  const middle = [...engine.connectivity().cellId].find((id) => engine.cellInfo(id).sides === 6);
+  assert.equal(engine.ablateCells([middle]), '');
+  const s = engine.state(), n = s.fixed.length, periodic = boundary === 'periodic';
+  assert.equal(s.r.length, 2 * n);
+  assert.equal(s.kind.length, periodic ? 100 : 101);
+  assert.equal(s.kind.filter((k) => k === 0).length, 99);
+  assert.equal(s.kind.filter((k) => k === 1).length, 1);
+  assert.equal(s.start[s.kind.length], s.vertices.length);
+  assert.equal(new Set(s.vertices).size, n);
+  assert.equal(s.fixed.some(Boolean), !periodic);
+  assert.ok(s.kind.every((k, i) => (k ? s.A0[i] === 0 : Math.abs(s.P0[i] - 3.7 * Math.sqrt(1.2)) < 1e-12)));
+  engine.delete();
+}
+
 // The arrays fit together.
 for (const boundary of ['periodic', 'open']) {
   const engine = make({ boundary, cells: 200, seed: 3 });
@@ -33,7 +86,7 @@ for (const boundary of ['periodic', 'open']) {
   assert.ok(Math.max(...c.cellVertices) * 2 + 1 < engine.positions().length);
   const mean = [...engine.cellValues('area')].reduce((a, b) => a + b, 0) / n;
   assert.ok(Math.abs(mean - 1) < 1e-5);
-  for (const name of ['area', 'perimeter', 'shape', 'pressure', 'shear', 'energy', 'speed', 'direction', 'sides']) {
+  for (const name of ['area', 'perimeter', 'shape', 'pressure', 'shear', 'energy', 'speed', 'direction', 'sides', 'type', 'myosin', 'alignment', 'divergence', 'rotation']) {
     assert.equal(engine.cellValues(name).length, n);
     assert.ok(engine.cellValues(name).every(Number.isFinite));
   }
@@ -43,7 +96,7 @@ for (const boundary of ['periodic', 'open']) {
   assert.equal(engine.cellVectors('nonsense').length, 0);
   const speed = engine.cellValues('speed').slice(), velocity = engine.cellVectors('velocity');
   assert.ok(speed.every((v, k) => Math.abs(v - Math.hypot(velocity[2 * k], velocity[2 * k + 1])) < 1e-6));
-  for (const name of ['length', 'tension']) {
+  for (const name of ['length', 'tension', 'myosin']) {
     assert.equal(engine.junctionValues(name).length, c.junctionId.length);
     assert.ok(engine.junctionValues(name).every(Number.isFinite));
   }
@@ -99,6 +152,59 @@ for (const boundary of ['periodic', 'open']) {
   engine.delete();
 }
 
+// A crescent of contractile cells in a disc whose outline is held.
+{
+  const engine = make({ boundary: 'open', cells: 400, seed: 1 });
+  engine.setTarget(0, 1, 4);
+  assert.equal(engine.setForce('perimeter', 'k', 0, 0.1), '');
+  const crescent = engine.crescent(0.75, 0.9, 0.3375).slice();
+  assert.ok(crescent.length > 25 && crescent.length < 50);
+  for (const [name, type, value] of [['zeta', 1, -1], ['length', 0, 0], ['myosin', 0, 1]]) assert.equal(engine.setForce('nematic', name, type, value), '');
+  assert.equal(engine.setMyosin({ tau: 20, shells: 2, feedback: true }), '');
+  assert.equal(engine.setMostMyosin(1, 1), '');
+  assert.equal(engine.setTypes(crescent, 1), '');
+  assert.equal(engine.startMyosin('x'), '');
+  assert.equal(engine.connectivity().cellType.reduce((a, b) => a + b, 0), crescent.length);
+  engine.holdOutline(true);
+  engine.setDynamics(0.05, 1, 0);
+  engine.setMemory(4);
+  engine.startMeasuring();
+  const c = engine.connectivity(), rim = new Set();
+  c.junctionId.forEach((_, j) => { if (c.junctionCells[2 * j] < 0 || c.junctionCells[2 * j + 1] < 0) rim.add(c.junctionVertices[2 * j]); });
+  const before = engine.positions().slice();
+  assert.equal(engine.tensors('rate', 0).length, 0);           // nothing to compare with yet
+  assert.equal(engine.run(2000), 2000);
+  const after = engine.positions();
+  for (const v of rim) assert.ok(before[2 * v] === after[2 * v] && before[2 * v + 1] === after[2 * v + 1]);
+  const { total, rearranged, cells } = engine.deformation(true), longer = (t) => (t[2] - t[0]) / 2;
+  assert.ok(longer(total) > 0.05);                                 // the active region gets narrower along x and longer along y
+  assert.ok(Math.abs(longer(total) - longer(rearranged) - longer(cells)) < 0.3 * longer(total) + 0.03);
+  for (const name of ['stress', 'active', 'strain', 'rate', 'rearrangement'])
+    for (const size of [0, 3]) {
+      const t = engine.tensors(name, size);
+      assert.ok(t.length > 0 && t.length % 5 === 0 && t.every(Number.isFinite));
+    }
+  const grid = engine.flowGrid(1, 1.5);
+  assert.equal(grid.v.length, 2 * grid.nx * grid.ny);
+  assert.ok(grid.v.some(Number.isNaN) && grid.v.some((v) => v !== 0 && Number.isFinite(v)));
+  const id = crescent[0];
+  assert.equal(engine.cellInfo(id).type, 1);
+  assert.ok(engine.cellInfo(id).myosin > 0.1);
+  assert.equal(engine.setTypes([id], 0), '');
+  assert.equal(engine.cellInfo(id).myosin, 0);
+  assert.notEqual(engine.setTypes([id], -1), '');
+  assert.notEqual(engine.setTypes([99999], 1), '');
+  assert.notEqual(engine.setMyosin({ tau: -1 }), '');
+  assert.notEqual(engine.setMyosin({ power: 3 }), '');
+  assert.notEqual(engine.setMostMyosin(1, -1), '');
+  assert.notEqual(engine.startMyosin('sideways'), '');
+  assert.equal(engine.tensors('nonsense', 1).length, 0);
+  engine.holdOutline(false);
+  assert.equal(engine.run(100), 100);
+  assert.equal(engine.checkMesh(), '');
+  engine.delete();
+}
+
 // Refusals come back as text, not as exceptions.
 {
   const engine = new Engine();
@@ -130,6 +236,16 @@ for (const path of process.argv.slice(3)) {
   engine.setForce('propulsion', 'f', 0, c.push);
   engine.setForce('propulsion', 'Dr', 0, c.Dr);
   engine.setDynamics(c.dt, 1, 0);
+  if (c.held) {
+    engine.holdOutline(true);
+    engine.setTypes(engine.crescent(0.75, 0.9, 0.3375).slice(), 1);
+    engine.setForce('nematic', 'zeta', 1, c.zeta);
+    engine.setForce('nematic', 'length', 0, 0);
+    engine.setForce('nematic', 'myosin', 0, 1);
+    engine.setMostMyosin(1, c.m0);
+    engine.setMyosin({ tau: c.tau, shells: c.shells });
+    engine.startMyosin('x');
+  }
   assert.equal(engine.run(c.steps), c.steps);
   assert.equal(engine.status().flips, c.t1);
   const r = engine.positions();
@@ -137,7 +253,7 @@ for (const path of process.argv.slice(3)) {
   c.r_end.forEach(([x, y], i) => {
     worst = Math.max(worst, Math.abs(x - r[2 * i]), Math.abs(y - r[2 * i + 1]));
   });
-  console.log(`${c.box[0] > 0 ? 'periodic' : 'open'}, ${c.cells} cells, ${c.steps} steps, ${c.t1} flips: ` +
+  console.log(`${c.box[0] > 0 ? 'periodic' : c.held ? 'streak' : 'open'}, ${c.cells} cells, ${c.steps} steps, ${c.t1} flips: ` +
               `largest difference between native and WebAssembly ${worst.toExponential(1)}`);
   assert.ok(worst < 2e-6);          // positions are handed over in single precision
   engine.delete();

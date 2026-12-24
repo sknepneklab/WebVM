@@ -6,9 +6,18 @@
 namespace webvm
 {
 
-  std::string IntegratorBrownian::step(Tissue& tissue, JunctionDriver& driver, const Growth& growth, Constraints& constraints, RNG& rng, double max_move)
+  std::string IntegratorBrownian::step(Tissue& tissue, WetFriction& wet, std::uint32_t version, JunctionDriver& driver, const Growth& growth,
+                                       Constraints& constraints, RNG& rng, double max_move)
   {
-    const double mu = 1.0/friction;
+    if (wet.enabled)
+    {
+      if (temperature > 0.0)
+        return "Wet friction only works without noise.";
+      const std::string problem = wet.solve(tissue, friction, version);
+      if (!problem.empty())
+        return problem;
+    }
+    const double mu = wet.enabled ? 0.0 : 1.0/friction;
     const double noise = std::sqrt(2.0*temperature*mu/dt);
     // The limit on how far a vertex may move is there to catch a time step that is too long for the forces.
     // Random kicks are rarely but legitimately several times larger than usual, so only their usual size is checked.
@@ -20,7 +29,7 @@ namespace webvm
       Vec v;
       if (!vh->fixed)
       {
-        v = mu*vh->data().force;
+        v = wet.enabled ? vh->data().vel : mu*vh->data().force;
         const double v2 = v.len2();
         if (!std::isfinite(v2))
           return "The force on a vertex is not a finite number.";

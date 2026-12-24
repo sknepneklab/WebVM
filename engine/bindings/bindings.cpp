@@ -84,6 +84,76 @@ namespace
         return guarded([&] { _sim.set_target(type, A0, p0); });
       }
 
+      //! Change the type of cells. All cells start as type 0. The others count as active.
+      std::string set_types(val ids, int type)
+      {
+        return guarded([&]
+        {
+          _sim.set_type(list(ids), type);
+          update();
+        });
+      }
+
+      //! Ids of the cells in a crescent, see region.hpp. Lengths are in units of the radius of the tissue.
+      val crescent(double outer, double inner, double separation)
+      {
+        _ids = _ready ? cells_in(_sim.tissue(), {outer, inner, separation}) : std::vector<int>();
+        return view(_ids);
+      }
+
+      //! Hold the outline of an open tissue where it is, or let it go.
+      void hold_outline(bool held) { _sim.hold_outline(held); }
+
+      //! Options: feedback, tau, shells, power. What is left out stays as it is. How much there can be is set by type.
+      std::string set_myosin(val options)
+      {
+        return guarded([&]
+        {
+          Myosin& m = _sim.myosin();
+          const double tau = number(options, "tau", m.tau), shells = number(options, "shells", m.shells), power = number(options, "power", m.power);
+          if (!(tau >= 0.0) || !(shells >= 0.0) || !(shells <= 20.0) || !(power >= 2.0) || std::fmod(power, 2.0) != 0.0)
+            throw std::invalid_argument("These numbers make no sense for myosin.");
+          m.tau = tau;
+          m.shells = static_cast<int>(shells);
+          m.power = static_cast<int>(power);
+          const val feedback = options["feedback"];
+          if (!feedback.isUndefined())
+            m.feedback = feedback.as<bool>();
+        });
+      }
+
+      std::string set_most_myosin(int type, double m0)
+      {
+        return guarded([&]
+        {
+          if (!(m0 >= 0.0))
+            throw std::invalid_argument("There cannot be less than no myosin.");
+          _sim.myosin().m0.set(type, m0);
+        });
+      }
+
+      //! Give all junctions new myosin: "x" for more on sides along x, "even" for the same everywhere.
+      std::string start_myosin(const std::string& how)
+      {
+        return guarded([&]
+        {
+          _sim.start_myosin(pick(how, "x", Myosin::Start::AlongX, "even", Myosin::Start::Even));
+          update();
+        });
+      }
+
+      //! Time over which the flow and the rates of deformation are averaged.
+      void set_memory(double time) { _sim.flow().memory = _sim.graner().memory = std::max(1e-3, time); }
+
+      //! Measure the flow and the deformation of the tissue from now on.
+      void start_measuring()
+      {
+        if (!_ready)
+          return;
+        _sim.flow().start(_sim.tissue());
+        _sim.graner().start(_sim.tissue(), _sim.cell_size()*_sim.cell_size());
+      }
+
       std::string set_force(const std::string& force, const std::string& name, int type, double value)
       {
         return guarded([&] { _sim.forces().get(force).set(name, type, value); });
@@ -96,6 +166,29 @@ namespace
         _sim.integrator().temperature = temperature;
       }
 
+      //! Friction between and inside cells, see wet_friction.hpp. The friction of setDynamics is then that with the surface.
+      /*! Options: enabled, contact, side, shape, inMyosin (does myosin feel the viscous stress?), tolerance; type for the
+       *  cells that contact, side and shape are meant for. What is left out stays as it is. */
+      std::string set_wet(val options)
+      {
+        return guarded([&]
+        {
+          WetFriction& w = _sim.wet();
+          const int type = static_cast<int>(number(options, "type", 0));
+          for (const char* name : {"contact", "side", "shape"})
+            if (!options[name].isUndefined())
+              w.set(name, type, options[name].as<double>());
+          const double tolerance = number(options, "tolerance", w.tolerance);
+          if (!(tolerance > 0.0))
+            throw std::invalid_argument("The tolerance must be positive.");
+          w.tolerance = tolerance;
+          if (!options["enabled"].isUndefined())
+            w.enabled = options["enabled"].as<bool>();
+          if (!options["inMyosin"].isUndefined())
+            _sim.myosin().viscous = options["inMyosin"].as<bool>();
+        });
+      }
+
       //! Lengths in units of the mean cell size.
       std::string set_flips(bool enabled, double min_length, double new_length)
       {
@@ -105,6 +198,9 @@ namespace
           _sim.topology().t1_enabled = enabled;
         });
       }
+
+      //! Off only for comparisons with AJM, which has no constraints.
+      void set_constraints(bool enabled) { _sim.constraints().enabled = enabled; }
 
       void set_extrusion(bool enabled) { _sim.topology().extrude_cells = enabled; }
 
@@ -199,6 +295,11 @@ namespace
           o.set("pressure", -0.5*d.stress.trace());
           o.set("shear", std::hypot(0.5*(d.stress.xx - d.stress.yy), d.stress.xy));
           o.set("energy", _sim.forces().energy(fh));
+          o.set("type", d.type);
+          double myosin = 0.0;
+          for (HE he : _sim.tissue().around(fh))
+            myosin += he->data().len*std::max(0.0, he->data().myo);
+          o.set("myosin", d.perim > 0.0 ? myosin/d.perim : 0.0);         // mean over its sides, by length
         }
         return o;
       }
@@ -260,6 +361,69 @@ namespace
         return view(_junction_values);
       }
 
+      //! Tensors as x, y, xx, xy, yy, one after the other; see Snapshot::tensors. An unknown name gives an empty array.
+      val tensors(const std::string& name, double size)
+      {
+        if (!_ready || !guarded([&] { Snapshot::tensors(_sim, name, size, _tensors); }).empty())
+          _tensors.clear();
+        return view(_tensors);
+      }
+
+      //! Everything another program needs to go on from here, see Snapshot::State.
+      val state()
+      {
+        if (_ready)
+          Snapshot::state(_sim, _state);
+        val o = val::object();
+        o.set("r", view(_state.r));
+        o.set("fixed", view(_state.fixed));
+        o.set("kind", view(_state.kind));
+        o.set("type", view(_state.type));
+        o.set("start", view(_state.start));
+        o.set("vertices", view(_state.vertices));
+        o.set("A0", view(_state.A0));
+        o.set("P0", view(_state.P0));
+        o.set("direction", view(_state.direction));
+        o.set("myosin", view(_state.myosin));
+        return o;
+      }
+
+      //! The averaged velocity on a grid: nx, ny, x0, y0, dx, dy and v, with x and y for each node, row by row. NaN outside the tissue.
+      val flow_grid(double spacing, double width)
+      {
+        val o = val::object();
+        if (!_ready || !guarded([&] { Snapshot::flow_grid(_sim, spacing, width, _grid); }).empty())
+          _grid = Snapshot::FlowGrid();
+        o.set("nx", _grid.nx);
+        o.set("ny", _grid.ny);
+        o.set("x0", _grid.x0);
+        o.set("y0", _grid.y0);
+        o.set("dx", _grid.dx);
+        o.set("dy", _grid.dy);
+        o.set("v", view(_grid.v));
+        return o;
+      }
+
+      //! How the tissue has changed its shape since the start of the measurement; see graner.hpp.
+      /*! For all cells or only for the active ones: total, rearranged and cells, each as [xx, xy, yy]. */
+      val deformation(bool active_only)
+      {
+        const Graner::History& h = active_only ? _sim.graner().active() : _sim.graner().all();
+        auto tensor = [](const SymTensor& t)
+        {
+          val a = val::array();
+          a.set(0, t.xx);
+          a.set(1, t.xy);
+          a.set(2, t.yy);
+          return a;
+        };
+        val o = val::object();
+        o.set("total", tensor(h.total));
+        o.set("rearranged", tensor(h.rearranged));
+        o.set("cells", tensor(h.strain));
+        return o;
+      }
+
       val status()
       {
         val o = val::object();
@@ -317,7 +481,10 @@ namespace
 
       Simulation _sim;
       Snapshot _snapshot;
-      std::vector<float> _cell_values, _cell_vectors, _junction_values;
+      std::vector<float> _cell_values, _cell_vectors, _junction_values, _tensors;
+      std::vector<int> _ids;
+      Snapshot::FlowGrid _grid;
+      Snapshot::State _state;
       std::uint32_t _version = 0;
       bool _ready = false;
   };
@@ -329,9 +496,19 @@ EMSCRIPTEN_BINDINGS(webvm)
     .constructor<>()
     .function("create", &Engine::create)
     .function("setTarget", &Engine::set_target)
+    .function("setTypes", &Engine::set_types)
+    .function("crescent", &Engine::crescent)
+    .function("holdOutline", &Engine::hold_outline)
+    .function("setMyosin", &Engine::set_myosin)
+    .function("setMostMyosin", &Engine::set_most_myosin)
+    .function("startMyosin", &Engine::start_myosin)
+    .function("setMemory", &Engine::set_memory)
+    .function("startMeasuring", &Engine::start_measuring)
     .function("setForce", &Engine::set_force)
     .function("setDynamics", &Engine::set_dynamics)
+    .function("setWet", &Engine::set_wet)
     .function("setFlips", &Engine::set_flips)
+    .function("setConstraints", &Engine::set_constraints)
     .function("setExtrusion", &Engine::set_extrusion)
     .function("run", &Engine::run)
     .function("message", &Engine::message)
@@ -358,6 +535,10 @@ EMSCRIPTEN_BINDINGS(webvm)
     .function("cellValues", &Engine::cell_values)
     .function("cellVectors", &Engine::cell_vectors)
     .function("junctionValues", &Engine::junction_values)
+    .function("tensors", &Engine::tensors)
+    .function("state", &Engine::state)
+    .function("flowGrid", &Engine::flow_grid)
+    .function("deformation", &Engine::deformation)
     .function("status", &Engine::status)
     .function("checkMesh", &Engine::check_mesh);
 }

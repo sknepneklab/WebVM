@@ -2,6 +2,7 @@
 
 #include "force_area.hpp"
 #include "force_margin.hpp"
+#include "force_nematic.hpp"
 #include "force_perimeter.hpp"
 #include "force_propulsion.hpp"
 
@@ -20,6 +21,8 @@ namespace webvm
       _forces[name] = std::make_unique<ForceMargin>();
     else if (name == "propulsion")
       _forces[name] = std::make_unique<ForcePropulsion>();
+    else if (name == "nematic")
+      _forces[name] = std::make_unique<ForceNematic>();
     else
       throw std::invalid_argument("Unknown force: " + name);
   }
@@ -39,8 +42,11 @@ namespace webvm
     for (EH eh : _tissue.edges())
       eh->data().tension = 0.0;
     for (auto& f : _forces)
+    {
+      f.second->prepare(_tissue);
       for (EH eh : _tissue.edges())
         f.second->add_forces(eh);
+    }
   }
 
   void ForceCompute::compute_stress()
@@ -48,7 +54,10 @@ namespace webvm
     for (FH fh : _tissue.faces())
       fh->data().stress = SymTensor();
     for (auto& f : _forces)
+    {
+      f.second->prepare(_tissue);
       f.second->add_stress(_tissue);
+    }
   }
 
   double ForceCompute::energy(FH fh)

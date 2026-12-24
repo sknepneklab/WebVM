@@ -16,11 +16,14 @@ export class Camera {
     this.height = Math.max(1, height);
   }
 
-  fit([x0, y0, x1, y1], margin = 0.06) {
-    const room = 1 - 2 * margin;
-    this.fitted = Math.min((this.width * room) / Math.max(1e-9, x1 - x0), (this.height * room) / Math.max(1e-9, y1 - y0));
+  /** Show a rectangle. covered is the width of what lies on the picture at the right. It is left free if that does not cost too much size. */
+  fit([x0, y0, x1, y1], margin = 0.06, covered = 0) {
+    const room = 1 - 2 * margin, tall = (this.height * room) / Math.max(1e-9, y1 - y0);
+    const scaleIn = (width) => Math.min((width * room) / Math.max(1e-9, x1 - x0), tall);
+    const beside = scaleIn(this.width - covered), whole = scaleIn(this.width), aside = covered > 0 && beside > 0.75 * whole;
+    this.fitted = aside ? beside : whole;
     this.scale = this.fitted;
-    this.x = (x0 + x1) / 2;
+    this.x = (x0 + x1) / 2 + (aside ? covered / 2 / this.scale : 0);
     this.y = (y0 + y1) / 2;
   }
 

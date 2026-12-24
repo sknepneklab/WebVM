@@ -4,6 +4,8 @@
 // transition) use two hues that meet at that value. Directions use a ramp that
 // ends where it starts. All others use one ramp.
 
+import { usesMyosin } from '../scene.js';
+
 const hex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
 
 const RAMPS = {
@@ -12,10 +14,14 @@ const RAMPS = {
   // From left (-180°) over down, right and up back to left. Up is light and down is dark, so it does not take colour vision.
   directions: ['#3d8fc9', '#4a5bb5', '#5b3a8e', '#a9477f', '#e07b39', '#efb03c', '#ece268', '#74c08d', '#3d8fc9'],
   diverging: ['#2166ac', '#4393c3', '#92c5de', '#d1e5f0', '#f7f7f2', '#fddbc7', '#f4a582', '#d6604d', '#b2182b'],
+  pair: ['#d9e2ea', '#d9803f'],
+  myosin: ['#e6d6d0', '#e3aca8', '#d87a84', '#c04568', '#8f1650', '#560838'],
 };
 const DARK = {
   blues: ['#1b2a40', '#1d4370', '#1f5ea3', '#2f7dcc', '#5597dd', '#86b8ec', '#bcd9f7', '#e8f3fd'],
   diverging: ['#7db8ea', '#5a93c8', '#47709a', '#3f5270', '#3a3f4a', '#6b4a4c', '#9c5550', '#cf6558', '#f2806e'],
+  pair: ['#33414f', '#d9803f'],
+  myosin: ['#3a3240', '#6b3956', '#a2446f', '#d36084', '#f0929c', '#ffd6d0'],
 };
 
 /** 256 colours of a ramp, each packed the way WebGL reads four bytes. */
@@ -40,6 +46,8 @@ export function ramp(name, dark) {
   return tables.get(key);
 }
 
+// needs: a condition on the scene without which the quantity means nothing. range: fixed ends of the scale.
+// ramp: its own colours. ofActive: only means something next to an active cell.
 // centre: the reference value of a two-hue scale. floor: smallest half-width, so that numerical dust is not blown up.
 export const CELL_QUANTITIES = {
   shape: { label: 'Shape index', symbol: 'P/√A', centre: () => 3.81, floor: () => 0.05, note: 'transition 3.81', below: 'compact', above: 'elongated' },
@@ -49,21 +57,26 @@ export const CELL_QUANTITIES = {
   shear: { label: 'Shear stress', symbol: 'σ', zero: true },
   energy: { label: 'Energy', symbol: 'E', zero: true },
   speed: { label: 'Speed', symbol: 'v', zero: true },
-  direction: { label: 'Direction of the push', cyclic: ['←', '↓', '→', '↑', '←'], unit: '°', needsPush: true },
+  direction: { label: 'Direction of the push', cyclic: ['←', '↓', '→', '↑', '←'], unit: '°', needs: (scene) => scene.activity.v0 > 0 },
   sides: { label: 'Number of neighbours', discrete: true },
+  type: { label: 'Active and passive cells', names: ['passive', 'active'] },
+  myosin: { label: 'Myosin', symbol: 'm', range: [0, 1], ramp: 'myosin', needs: usesMyosin },
+  alignment: { label: 'Strength of the axis', symbol: 'S', range: [0, 1], needs: (scene) => scene.activity.zeta !== 0 },
+  divergence: { label: 'Spreading', symbol: '∇·v', centre: () => 0, floor: () => 1e-4, note: '0', below: 'converging', above: 'spreading' },
+  rotation: { label: 'Rotation', symbol: '∇×v', centre: () => 0, floor: () => 1e-4, note: '0', below: 'clockwise', above: 'counter-clockwise' },
 };
 export const JUNCTION_QUANTITIES = {
   tension: { label: 'Junction tension', symbol: 'T', centre: () => 0, floor: (m) => 0.02 * m.kP * Math.sqrt(m.A0), note: '0', below: 'pushes', above: 'pulls' },
   length: { label: 'Junction length', symbol: 'ℓ', zero: true },
+  myosin: { label: 'Myosin on junctions', symbol: 'm', range: [0, 1], ramp: 'myosin', needs: usesMyosin, ofActive: true },
 };
 
 const SIDES = { few: 3, many: 9 };
 
 /** The quantity to colour cells by at the moment, if there is any. */
-export function shownQuantity({ view, activity }) {
-  const quantity = CELL_QUANTITIES[view.cells];
-  return quantity?.needsPush && !(activity.v0 > 0) ? undefined : quantity;
-}
+export const shownQuantity = (scene) => available(CELL_QUANTITIES[scene.view.cells], scene);
+export const shownOnJunctions = (scene) => available(JUNCTION_QUANTITIES[scene.view.junctions], scene);
+const available = (quantity, scene) => (quantity?.needs && !quantity.needs(scene) ? undefined : quantity);
 
 /** A colour scale that adapts to the data, or stays put while it is held. */
 export class ColourScale {
@@ -86,8 +99,9 @@ export class ColourScale {
       return;
     }
     this.centre = quantity.centre?.(mechanics);
-    if (quantity.cyclic) {
-      [this.low, this.high] = [-180, 180];
+    const range = quantity.cyclic ? [-180, 180] : quantity.names ? [0, quantity.names.length - 1] : quantity.range;
+    if (range) {
+      [this.low, this.high] = range;
       return;
     }
     const sorted = Float32Array.from(values).filter(Number.isFinite).sort();
@@ -110,7 +124,7 @@ export class ColourScale {
   }
 
   table(map, dark) {
-    return ramp(this.quantity.cyclic ? 'directions' : this.centre !== undefined ? 'diverging' : map, dark);
+    return ramp(this.quantity.ramp ?? (this.quantity.cyclic ? 'directions' : this.quantity.names ? 'pair' : this.centre !== undefined ? 'diverging' : map), dark);
   }
 
   /** Packed colour of one value. */

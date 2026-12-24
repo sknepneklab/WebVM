@@ -1,6 +1,7 @@
 // The graphs of the page and the record of values behind them.
 
 import { shownQuantity, unpack } from '../view/colour.js';
+import { h } from './dom.js';
 import { BarGraph, LineGraph } from './graph.js';
 
 const MOST = 1200;                 // samples kept; beyond that every second one is dropped
@@ -47,6 +48,9 @@ function shortNames(names) {
   return parts.map((own, i) => own.filter((part) => !parts.every((other) => other.includes(part))).join(', ') || names[i]);
 }
 
+/** The names of the lines, for a graph that has several. */
+export const graphKey = (spec) => spec.key && h('div', { class: 'graph__key' }, ...spec.key.map((name) => h('span', {}, h('i'), name)));
+
 export const GRAPHS = {
   energy: {
     label: 'Energy per cell',
@@ -86,6 +90,13 @@ export const GRAPHS = {
       graph.set([{ x: x.map((t) => t - start), y }]);
     },
   },
+  elongation: {
+    label: 'Elongation of the active cells',
+    key: ['total', 'by changing neighbours', 'by changing shape'],
+    make: () => new LineGraph('Elongation of the active cells against time', { xLabel: 'time', yLabel: 'longer along y', xName: 'time', yName: 'total', least: 0.02 }),
+    fill: (graph, app) => graph.set([['elongation', 'total'], ['byNeighbours', 'by changing neighbours'], ['byShape', 'by changing shape']]
+      .map(([column, label], tone) => ({ ...app.history.column(column), label, tone, dashed: tone === 2 })).reverse()),
+  },
   barrier: {
     label: 'Energy along the T1',
     make: () => new LineGraph('Energy against the length of the driven junction', {
@@ -100,7 +111,7 @@ export function histogram(app) {
   const graph = new BarGraph('Distribution over cells', {});
   graph.fill = () => {
     const quantity = shownQuantity(app.scene), values = app.frame?.cellValues, kind = app.viewer.geometry.c?.cellKind;
-    if (!quantity || !values || values.length !== kind?.length) return graph.set([]);
+    if (!quantity || quantity.names || !values || values.length !== kind?.length) return graph.set([]);
     const cells = values.filter((v, k) => kind[k] === 0 && Number.isFinite(v)), scale = app.viewer.cellScale, colours = app.viewer.cellTable;
     if (!cells.length || !colours) return graph.set([]);
     let low, high, n;

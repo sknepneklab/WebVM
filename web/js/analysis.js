@@ -45,6 +45,11 @@ export class Tracker {
   }
 }
 
+/** How much longer along y and shorter along x a group of cells has become: half the difference of the logarithms of both ratios. */
+export function elongation(tensors) {
+  return Object.fromEntries(Object.entries(tensors).map(([name, [xx, , yy]]) => [name, (yy - xx) / 2]));
+}
+
 /** Mean over cells, leaving out wounds. */
 export function cellMean(values, kinds) {
   let sum = 0, n = 0;

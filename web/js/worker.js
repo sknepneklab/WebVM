@@ -4,8 +4,10 @@
 // can never drift apart and frames do not pile up.
 
 import createWebVM from '../engine/webvm.mjs';
-import { Tracker, cellMean } from './analysis.js';
+import { Tracker, cellMean, elongation } from './analysis.js';
+import { usesMyosin } from './scene.js';
 
+const FLOW_WIDTH = 1.5;            // cell sizes over which the flow is averaged
 const LONGEST_FRAME = 40;          // ms spent stepping before a frame is sent, whatever stepsPerFrame says
 
 let engine = null;
@@ -13,7 +15,8 @@ let running = false;
 let waiting = false;               // a frame is on its way to the page
 let scheduled = false;
 let stepsPerFrame = 10;
-let shown = { cells: 'plain', junctions: 'plain', arrows: 'none', cell: -1, junction: -1 };
+let shown = { cells: 'plain', junctions: 'plain', arrows: 'none', flow: 'none', tensors: 'none', square: 3, memory: 5, cell: -1, junction: -1 };
+let applied = {};                  // settings that are not simply sent again with every change, because that would undo changes made by hand
 let sentVersion = -1;
 let tissueNumber = 0;
 let msPerStep = 0.1;
@@ -35,11 +38,44 @@ function mark() {
 /** Let every cell push itself so hard that a tissue in which all push the same way moves with speed v0. */
 function push(v0) {
   // The push of a cell has to move two vertices, since a sheet with three junctions at each vertex has two per cell.
-  refuse(engine.setForce('propulsion', 'f', 0, 2 * settings.dynamics.friction * v0));
+  // With wet friction there is no such simple relation, and the force is that for a friction of 1.
+  refuse(engine.setForce('propulsion', 'f', 0, 2 * (settings.wet.enabled ? 1 : settings.dynamics.friction) * v0));
+}
+
+/** Do something if one of these settings has changed since it was last done. */
+function whenChanged(name, values, action) {
+  const key = JSON.stringify(values);
+  if (applied[name] === key) return;
+  action();
+  applied[name] = key;
+}
+
+function applyActivity() {
+  const { activity, myosin } = settings, used = usesMyosin(settings);
+  refuse(engine.setForce('nematic', 'zeta', 0, 0));
+  refuse(engine.setForce('nematic', 'zeta', 1, activity.zeta));
+  refuse(engine.setForce('nematic', 'length', 0, activity.axis === 'myosin' ? 0 : 1));
+  refuse(engine.setForce('nematic', 'myosin', 0, used ? 1 : 0));
+  refuse(engine.setMyosin({ feedback: myosin.feedback, tau: myosin.tau, shells: Math.round(myosin.shells) }));
+  refuse(engine.setMostMyosin(1, used ? 1 : 0));
+  const { which, outer, inner, separation } = activity;
+  whenChanged('region', [which, outer, inner, separation], () => {
+    const { cellId, cellKind } = engine.connectivity(), all = [...cellId].filter((_, k) => cellKind[k] === 0);
+    refuse(engine.setTypes(all, which === 'all' ? 1 : 0));
+    if (which === 'crescent') refuse(engine.setTypes(engine.crescent(outer, inner, separation).slice(), 1));
+  });
+  whenChanged('myosin', [used, myosin.start], () => refuse(engine.startMyosin(myosin.start)));
+}
+
+function applyFriction() {
+  const { dynamics, wet: { enabled, contact, side, shape, surface, inMyosin } } = settings;
+  refuse(engine.setWet({ enabled, contact, side, shape, inMyosin }));
+  engine.setDynamics(dynamics.dt, enabled ? surface : dynamics.friction, enabled ? 0 : dynamics.noise);
 }
 
 function applySettings() {
   const { mechanics, dynamics, flips } = settings;
+  whenChanged('outline', mechanics.holdOutline, () => engine.holdOutline(mechanics.holdOutline));
   refuse(engine.setTarget(0, mechanics.A0, mechanics.p0));
   refuse(engine.setForce('area', 'k', 0, mechanics.kA));
   refuse(engine.setForce('perimeter', 'k', 0, mechanics.kP));
@@ -48,16 +84,20 @@ function applySettings() {
   refuse(engine.setFlips(flips.enabled, flips.minLength, flips.newLength));
   push(settings.activity.v0);
   refuse(engine.setForce('propulsion', 'Dr', 0, settings.activity.Dr));
+  applyActivity();
   engine.setGrowthRate(settings.growth.rate);
-  engine.setDynamics(dynamics.dt, dynamics.friction, dynamics.noise);
+  applyFriction();
   stepsPerFrame = dynamics.stepsPerFrame;
 }
 
-/** Let the tissue come to rest without noise and with cells that do not push. Gives up quietly after a while: a floppy tissue relaxes slowly. */
+/** Let the tissue come to rest without noise, with passive cells and with friction only with the surface. Gives up quietly after a while: a floppy tissue relaxes slowly. */
 function settle(longest = 400) {
-  const { dt, friction, noise } = settings.dynamics;
+  const { dt, friction } = settings.dynamics;
+  refuse(engine.setWet({ enabled: false }));
   engine.setDynamics(dt, friction, 0);
   push(0);
+  refuse(engine.setForce('nematic', 'zeta', 1, 0));
+  refuse(engine.setMyosin({ feedback: false }));
   const chunk = Math.max(1, Math.round(5 / dt));
   let before = engine.status().energy;
   for (let t = 0; t < longest; t += 5) {
@@ -66,8 +106,9 @@ function settle(longest = 400) {
     if (Math.abs(before - now) < 1e-7 * engine.status().cells) break;
     before = now;
   }
-  engine.setDynamics(dt, friction, noise);
+  applyFriction();
   push(settings.activity.v0);
+  applyActivity();
 }
 
 function woundArea() {
@@ -99,6 +140,15 @@ function sendFrame(extra = {}) {
     frame.arrows = shown.arrows;
     frame.cellVectors = take(engine.cellVectors(shown.arrows));
   }
+  if (shown.flow !== 'none') {
+    const grid = engine.flowGrid(status.cellSize, FLOW_WIDTH * status.cellSize);
+    frame.flow = { ...grid, v: take(grid.v) };
+  }
+  if (shown.tensors !== 'none') {
+    frame.tensors = take(engine.tensors(shown.tensors, shown.square > 1 ? shown.square * status.cellSize : 0));
+    frame.tensorKind = shown.tensors;
+  }
+  frame.elongation = elongation(engine.deformation(true));
   frame.meanShape = cellMean(engine.cellValues('shape'), engine.connectivity().cellKind);
   frame.msd = tracker.update(engine.connectivity().cellId, engine.connectivity().cellKind, engine.centres());
   frame.markedAt = tracker.start;
@@ -131,7 +181,8 @@ function schedule() {
 }
 
 const commands = {
-  create({ options, scene }) {
+  /** Without constraints only to compare with AJM, which has none. */
+  create({ options, scene, constraints = true }) {
     const fresh = new engine.constructor();
     const reason = fresh.create(options);
     if (reason) {
@@ -144,8 +195,15 @@ const commands = {
     sentVersion = -1;
     tissueNumber++;
     running = false;
+    applied = {};
+    engine.setConstraints(constraints);
+    engine.setMemory(shown.memory);
     applySettings();
-    if (scene.tissue.settle) settle();
+    if (scene.tissue.settle) {
+      settle();
+      refuse(engine.startMyosin(scene.myosin.start));       // again, for the junctions as they are now
+      engine.startMeasuring();
+    }
     engine.update();
     mark();
   },
@@ -161,7 +219,10 @@ const commands = {
     }
     engine.update();
   },
-  show(what) { shown = { ...shown, ...what }; },
+  show(what) {
+    shown = { ...shown, ...what };
+    engine.setMemory(shown.memory);
+  },
   run() { running = true; },
   pause() { running = false; },
   step({ steps }) {
@@ -187,9 +248,11 @@ const commands = {
       },
       resize: () => engine.resizeCells(cells, factor),
       add: () => engine.addCell(junction),
+      activate: () => engine.setTypes(cells, 1),
+      calm: () => engine.setTypes(cells, 0),
     };
     const reason = changes[what]();
-    tracker.forget([...cells, ...lines.map((line) => line.cell)]);
+    if (!['activate', 'calm'].includes(what)) tracker.forget([...cells, ...lines.map((line) => line.cell)]);
     refuse(reason);
     return engine.message();
   },
@@ -200,9 +263,33 @@ const commands = {
     const table = {
       id: [...cellId], wound: [...cellKind], x: [...cellId].map((_, k) => centres[2 * k]), y: [...cellId].map((_, k) => centres[2 * k + 1]),
     };
-    const pushes = settings.activity.v0 > 0;
-    for (const name of ['area', 'perimeter', 'shape', 'sides', 'pressure', 'shear', 'energy', 'speed', ...(pushes ? ['direction'] : [])]) table[name] = [...engine.cellValues(name)];
+    const names = ['area', 'perimeter', 'shape', 'sides', 'pressure', 'shear', 'energy', 'speed', 'divergence', 'rotation', 'type'];
+    if (settings.activity.v0 > 0) names.push('direction');
+    if (settings.activity.zeta !== 0) names.push('alignment');
+    if (usesMyosin(settings)) names.push('myosin');
+    for (const name of names) table[name] = [...engine.cellValues(name)];
     return table;
+  },
+
+  /** Everything another program needs to go on from here. */
+  state() {
+    const copy = Object.fromEntries(Object.entries(engine.state()).map(([name, view]) => [name, view.slice()]));
+    const { cellId, cellKind, cellLeaving } = engine.connectivity();
+    const cells = [...cellId].filter((_, k) => cellKind[k] === 0).map((id) => engine.cellInfo(id));
+    return {
+      state: copy, status: engine.status(),
+      changing: { leaving: cellLeaving.reduce((sum, x) => sum + x, 0), growing: cells.filter((c) => Math.abs(c.size - c.goal) > 1e-9).length },
+    };
+  },
+
+  /** All tensors on the squares that are set for the picture, one row per square and kind. */
+  tensors({ square }) {
+    const size = square > 1 ? square * engine.status().cellSize : 0;
+    return ['stress', 'active', ...(settings.wet.enabled ? ['viscous'] : []), 'strain', 'rate', 'rearrangement'].flatMap((kind) => {
+      const t = engine.tensors(kind, size), rows = [];
+      for (let i = 0; i < t.length; i += 5) rows.push([kind, ...t.slice(i, i + 5)]);
+      return rows;
+    });
   },
 };
 

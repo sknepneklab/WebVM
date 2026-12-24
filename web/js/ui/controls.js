@@ -61,7 +61,7 @@ export function controls(app) {
   }
 
   function section(title, ...children) {
-    return h('section', { class: 'panel-section' }, title && h('h2', {}, title), h('div', { class: 'control-list' }, ...children));
+    return h('section', { class: 'panel-section' }, title && h('h2', {}, title), h('div', { class: 'control-list' }, ...children.flat()));
   }
 
   return { slider, select, checkbox, choice, section };

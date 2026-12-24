@@ -35,7 +35,8 @@ echo "== WebAssembly"; cat "$logs/web.txt"
 
 ./build/export_case periodic 200 1 1 1000 webvm "$logs/periodic.json"
 ./build/export_case open 200 2 1 1000 webvm "$logs/open.json"
-node engine/tests/test_module.mjs build-wasm/webvm.mjs "$logs/periodic.json" "$logs/open.json"
+./build/export_case streak 300 3 1 1000 webvm "$logs/streak.json"
+node engine/tests/test_module.mjs build-wasm/webvm.mjs "$logs/periodic.json" "$logs/open.json" "$logs/streak.json"
 
 # The page has its own copy of the module.
 for file in webvm.mjs webvm.wasm; do

@@ -417,6 +417,8 @@ namespace webvm
     f2->nsides--;
     he->face()->nsides++;
     hep->face()->nsides++;
+    he->data().renew();
+    hep->data().renew();
 
     update_geometry(f1);
     update_geometry(f2);
@@ -448,6 +450,8 @@ namespace webvm
     FH f1 = h1->face(), f2 = h2->face();
     HE after = h1->next(), before = h1p->prev();
 
+    h2p->data().join(h1->data());
+    h2->data().join(h1p->data());
     link(h2p, after);
     link(before, h2);
     h2p->to() = a;
@@ -657,7 +661,9 @@ namespace webvm
   // --------------------------------------------------------------- splitting
 
   //! Put a new vertex on an edge, at a fraction s of the way along a half-edge.
-  /*! The half-edge then ends at the new vertex. Its successor goes on to the old end. */
+  /*! The half-edge then ends at the new vertex. Its successor goes on to the old end.
+   *  On an outline that is held in place, the new vertex is held as well.
+   */
   template<typename Property>
   VertexHandle<Property> Mesh<Property>::insert_vertex(HE he, double s)
   {
@@ -667,9 +673,12 @@ namespace webvm
     _vertices.emplace_back();
     _vertices.back().id = static_cast<int>(_vertices.size()) - 1;
     _vertices.back().r = r;
+    _vertices.back().fixed = a->fixed && b->fixed && (he->face()->is_outside() || hep->face()->is_outside());
     VH m = vertex(_vertices.back().id);
 
     HE on = add_halfedge(), back = add_halfedge();      // m to b and b to m
+    on->data() = he->data();
+    back->data() = hep->data();
     on->from() = back->to() = m;
     on->to() = back->from() = b;
     on->face() = he->face();

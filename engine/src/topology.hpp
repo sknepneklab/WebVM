@@ -89,6 +89,9 @@ namespace webvm
       int lasting_flips() const { return _events.t1 - 2*_events.t1_undone; }
       void reset() { _events = Events(); _version++; }
 
+      //! Say that something else about the cells has changed, such as their types.
+      void touch() { _version++; }
+
       //! Goes up whenever the connectivity changes.
       std::uint32_t version() const { return _version; }
 

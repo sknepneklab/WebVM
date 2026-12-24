@@ -6,7 +6,8 @@
 import { Camera } from './camera.js';
 import { Geometry } from './geometry.js';
 import { Painter } from './gl.js';
-import { ColourScale, JUNCTION_QUANTITIES, pack, shownQuantity } from './colour.js';
+import { ColourScale, pack, shownOnJunctions, shownQuantity } from './colour.js';
+import { Fields } from './fields.js';
 
 const TRAIL_LENGTH = 90;           // frames
 const COPY_FADE = 0.62;            // how far periodic copies fade into the background
@@ -23,6 +24,7 @@ export class Viewer {
     this.geometry = new Geometry();
     this.cellScale = new ColourScale();
     this.junctionScale = new ColourScale();
+    this.fields = new Fields();     // flow and tensors
     this.tint = new Map();          // cell id -> packed colour, on top of the normal colouring
     this.painters = [];             // extra functions (ink, viewer) that draw on the overlay
     this.trails = new Map();
@@ -52,6 +54,7 @@ export class Viewer {
       background: paper.map((v) => v / 255), plain: pack(...plain), wound: pack(...wound), junction: pack(...ink),
       ink: (a) => text(ink, a), ember: (a) => text(ember, a), paper: (a) => text(paper, a), danger: (a) => text(danger, a),
       lose: css.getPropertyValue('--chart-1').trim(), gain: css.getPropertyValue('--chart-2').trim(),
+      active: css.getPropertyValue('--active-region').trim(),
     };
     this.invalidate();
   }
@@ -70,9 +73,21 @@ export class Viewer {
 
   fit() {
     this.camera.following = true;
-    if (this.geometry.c) this.camera.fit(this.geometry.bounds(), this.geometry.box[0] > 0 ? 0.05 : 0.12);
+    if (this.geometry.c) this.#fitTo(this.geometry.bounds());
     this.invalidate();
     this.app.emit('view');
+  }
+
+  #fitTo(bounds) {
+    const margin = this.geometry.box[0] > 0 ? 0.05 : this.app.scene.mechanics.holdOutline ? 0.04 : 0.12;      // a free tissue can spread
+    this.camera.fit(bounds, margin, this.covered ?? 0);
+  }
+
+  /** Tell how much of the picture is covered at the right, in pixels. */
+  cover(width) {
+    if (width === this.covered) return;
+    this.covered = width;
+    if (this.camera.following) this.fit();
   }
 
   // ---------------------------------------------------------------- frames
@@ -86,8 +101,10 @@ export class Viewer {
       this.trails.clear();
       this.cellScale.reset();
       this.junctionScale.reset();
+      this.fields.reset();
       this.fit();
     }
+    this.fields.update(frame, this.app.scene.view);
     this.#rememberTrails(frame);
     this.fresh = true;
     this.invalidate();
@@ -178,15 +195,17 @@ export class Viewer {
 
     // Lines keep their width relative to the cells, within limits.
     const width = view.lineWidth * Math.max(0.6, Math.min(5, 0.055 * this.camera.scale * this.frame.status.cellSize));
-    const lengths = this.frame.junctionValues, kind = JUNCTION_QUANTITIES[view.junctions];
+    const lengths = this.frame.junctionValues, kind = shownOnJunctions(this.app.scene);
     this.junctionTable = null;
     if (kind && lengths?.length === g.numJunctions) {
       this.junctionScale.adapt(lengths, kind, mechanics);
       this.junctionTable = this.junctionScale.table(view.map, this.dark);
     }
+    const { cellType, junctionCells } = g.c;
     for (let j = 0; j < g.numJunctions; j++) {
-      this.junctionColours[j] = this.junctionTable ? this.junctionScale.colour(lengths[j], this.junctionTable) : this.theme.junction;
-      this.junctionWidths[j] = this.junctionTable ? 2 * width : width;
+      const coloured = this.junctionTable && (!kind.ofActive || cellType[junctionCells[2 * j]] > 0 || cellType[junctionCells[2 * j + 1]] > 0);
+      this.junctionColours[j] = coloured ? this.junctionScale.colour(lengths[j], this.junctionTable) : this.theme.junction;
+      this.junctionWidths[j] = coloured ? 2 * width : kind?.ofActive ? 0.5 * width : width;
     }
   }
 
@@ -208,9 +227,11 @@ export class Viewer {
     });
     const { view } = this.app.scene;
     if (view.box && geometry.box[0] > 0) this.#drawBox();
+    if (view.region) this.#drawRegion();
     if (view.trails) this.#drawTrails();
     if (view.centres) this.#drawCentres();
     if (this.frame.cellVectors) this.#drawArrows();
+    this.fields.draw(ink, camera, this.theme, view);
     for (const paint of this.painters) paint(ink, this);
     this.app.emit('coloured');
   }
@@ -218,8 +239,8 @@ export class Viewer {
   /** An open tissue can outgrow the window. Zoom out smoothly until it fits again. */
   #follow() {
     const [x0, y0, x1, y1] = this.geometry.bounds();
-    const need = Math.min(this.camera.width / (x1 - x0), this.camera.height / (y1 - y0));
-    if (this.camera.scale > 0.96 * need) this.camera.fit([x0, y0, x1, y1], 0.12);
+    const [left, top] = this.camera.toScreen(x0, y1), [right, bottom] = this.camera.toScreen(x1, y0);
+    if (Math.min(left, top, this.camera.width - right, this.camera.height - bottom) < 0.02 * this.camera.height) this.#fitTo([x0, y0, x1, y1]);
   }
 
   #drawBox() {
@@ -230,6 +251,29 @@ export class Viewer {
     ink.lineWidth = 1.25;
     ink.setLineDash([7, 5]);
     ink.strokeRect(x, y, lx * camera.scale, ly * camera.scale);
+    ink.restore();
+  }
+
+  /** A line around the active cells, if only some cells are active. */
+  #drawRegion() {
+    const { ink, camera, geometry: g } = this, { cellType, cellKind, junctionCells } = g.c;
+    const active = (k) => k >= 0 && cellKind[k] === 0 && cellType[k] !== 0, size = camera.scale * this.frame.status.cellSize;
+    let some = false, others = false;
+    for (let k = 0; k < cellType.length && !(some && others); k++) if (cellKind[k] === 0) cellType[k] !== 0 ? (some = true) : (others = true);
+    if (!some || !others) return;
+    ink.save();
+    ink.beginPath();
+    for (let m = 0; m < g.numSegments; m++) {
+      const j = g.segmentJunction[m];
+      if (active(junctionCells[2 * j]) === active(junctionCells[2 * j + 1])) continue;
+      const s = g.segments;
+      ink.moveTo(...camera.toScreen(s[4 * m], s[4 * m + 1]));
+      ink.lineTo(...camera.toScreen(s[4 * m + 2], s[4 * m + 3]));
+    }
+    ink.lineCap = 'round';
+    ink.strokeStyle = this.theme.active;
+    ink.lineWidth = Math.max(2, Math.min(6, 0.2 * size));
+    ink.stroke();
     ink.restore();
   }
 

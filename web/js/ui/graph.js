@@ -66,7 +66,7 @@ class Plot {
     const css = getComputedStyle(this.element), token = (name) => css.getPropertyValue(name).trim();
     this.colour = {
       text: token('--fg-2'), faint: token('--fg-3'), grid: token('--border-faint'), axis: token('--border-strong'),
-      now: token('--chart-1'), other: token('--chart-2'), past: token('--fg-mute'), surface: token('--surface'),
+      tones: [token('--chart-1'), token('--chart-2'), token('--chart-3')], now: token('--chart-1'), other: token('--chart-2'), past: token('--fg-mute'), surface: token('--surface'),
     };
     this.font = token('--font-sans');
     const ink = this.canvas.getContext('2d');
@@ -142,7 +142,8 @@ class Plot {
 }
 
 /**
- * series: [{ x, y, name, past }]. The last one that is not past is the one the pointer reads.
+ * series: [{ x, y, name, past, tone, dashed, label }]. The pointer reads the last one that is not past, or all that have a
+ * label if there are any. tone is the place of the colour, from 0. Series with labels need a key next to the graph.
  * options: xLabel, yLabel, xName, yName, log, reference: { value, name }, mark: { x, name }, least (smallest height of the axis)
  */
 export class LineGraph extends Plot {
@@ -218,8 +219,9 @@ export class LineGraph extends Plot {
     }
     const ends = [];
     for (const s of this.series) {
-      ink.strokeStyle = s.past ? this.colour.past : this.colour.now;
+      ink.strokeStyle = s.past ? this.colour.past : this.colour.tones[s.tone ?? 0];
       ink.lineWidth = s.past ? REST : DATA;
+      ink.setLineDash(s.dashed ? [6, 4] : []);
       ink.beginPath();
       let drawing = false, last = -1;
       for (let i = 0; i < s.x.length; i++) {
@@ -232,6 +234,7 @@ export class LineGraph extends Plot {
         last = i;
       }
       ink.stroke();
+      ink.setLineDash([]);
       if (s.name && last >= 0) ends.push({ s, x: X(s.x[last]), y: Y(s.y[last]) });
     }
     // Words go on top of all lines.
@@ -275,15 +278,19 @@ export class LineGraph extends Plot {
     ink.moveTo(x, MARGIN.top);
     ink.lineTo(x, bottom);
     ink.stroke();
-    ink.fillStyle = this.colour.surface;
-    ink.beginPath();
-    ink.arc(x, y, 6, 0, 7);
-    ink.fill();
-    ink.fillStyle = this.colour.now;
-    ink.beginPath();
-    ink.arc(x, y, 4, 0, 7);
-    ink.fill();
-    this.showTip(x, MARGIN.top, [[format(s.y[best]), yName], [format(s.x[best]), xName]]);
+    const together = this.series.filter((item) => item.label && usable(item.y[best])).sort((a, b) => a.tone - b.tone);
+    for (const item of together.length ? together : [s]) {
+      const height = item === s ? y : Y(item.y[best]);
+      ink.fillStyle = this.colour.surface;
+      ink.beginPath();
+      ink.arc(x, height, 6, 0, 7);
+      ink.fill();
+      ink.fillStyle = this.colour.tones[item.tone ?? 0];
+      ink.beginPath();
+      ink.arc(x, height, 4, 0, 7);
+      ink.fill();
+    }
+    this.showTip(x, MARGIN.top, [...(together.length ? together.map((item) => [format(item.y[best]), item.label]) : [[format(s.y[best]), yName]]), [format(s.x[best]), xName]]);
   }
 }
 

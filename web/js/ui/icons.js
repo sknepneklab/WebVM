@@ -28,6 +28,8 @@ const ICONS = {
   'flip': `<line x1="12" y1="8.5" x2="12" y2="15.5" stroke-width="2.6"/><path d="M5 3.5 L12 8.5 L19 3.5"/><path d="M5 20.5 L12 15.5 L19 20.5"/><path d="M4.2 14.5 C 3.4 12.6 3.8 10.4 5.3 9"/><polyline points="3 9.4 5.4 8.9 6 11.3"/><path d="M19.8 9.5 C 20.6 11.4 20.2 13.6 18.7 15"/><polyline points="21 14.6 18.6 15.1 18 12.7"/>`,
   'fuse': `<path d="M12 7 L8 4.5 L3.5 7 V16 L8 19 L12 16.5"/><path d="M12 7 L16 4.5 L20.5 7 V16 L16 19 L12 16.5"/><line x1="12" y1="9.5" x2="12" y2="14" stroke-dasharray="1.6 2.2"/>`,
   'add': `<path d="M12 3 L19.8 7.5 V16.5 L12 21 L4.2 16.5 V7.5 Z"/><line x1="12" y1="8.5" x2="12" y2="15.5"/><line x1="8.5" y1="12" x2="15.5" y2="12"/>`,
+  'activate': `<path d="M12 3 L19.8 7.5 V16.5 L12 21 L4.2 16.5 V7.5 Z"/><line x1="6.6" y1="12" x2="10" y2="12"/><polyline points="8.4 10 10.4 12 8.4 14"/><line x1="17.4" y1="12" x2="14" y2="12"/><polyline points="15.6 10 13.6 12 15.6 14"/>`,
+  'calm': `<path d="M12 3 L19.8 7.5 V16.5 L12 21 L4.2 16.5 V7.5 Z"/><circle cx="12" cy="12" r="1.4"/>`,
   'step': `<polygon points="5 4 15 12 5 20"/><line x1="19" y1="4.5" x2="19" y2="19.5"/>`,
   'recenter': `<polyline points="3 8 3 3 8 3"/><polyline points="16 3 21 3 21 8"/><polyline points="21 16 21 21 16 21"/><polyline points="8 21 3 21 3 16"/><circle cx="12" cy="12" r="2"/>`,
 };

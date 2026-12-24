@@ -4,12 +4,13 @@ import { EXAMPLES } from '../examples/index.js';
 import { App } from './app.js';
 import { live } from './ui/controls.js';
 import { $, format, h } from './ui/dom.js';
-import { GRAPHS } from './ui/graphs.js';
+import { GRAPHS, graphKey } from './ui/graphs.js';
 import { icon } from './ui/icons.js';
 import { updateLegends } from './ui/legend.js';
 import { panels } from './ui/panels.js';
 import { Sidebar } from './ui/sidebar.js';
 import { makeTools } from './tools/index.js';
+import { usesMyosin } from './scene.js';
 import { shownQuantity } from './view/colour.js';
 
 function start() {
@@ -101,7 +102,8 @@ function overPicture(app) {
   // Colour bars
   let lastLegend = 0;
   app.on('coloured', () => {
-    const now = performance.now(), key = `${app.scene.view.cells}|${app.scene.view.junctions}|${app.scene.view.map}|${app.scene.activity.v0 > 0}|${app.viewer.dark}`;
+    const now = performance.now(), { view, activity } = app.scene;
+    const key = [view.cells, view.junctions, view.map, view.flow, view.tensors, activity.v0 > 0, activity.zeta !== 0, activity.axis, app.viewer.dark].join('|');
     if (key === app.legendKey && app.running && now - lastLegend < 250) return;
     app.legendKey = key;
     lastLegend = now;
@@ -119,12 +121,13 @@ function overPicture(app) {
     box.hidden = !spec;
     box.replaceChildren();
     card = null;
-    if (!spec) return;
+    if (!spec) return app.viewer.cover(0);
     const graph = spec.make();
     box.append(h('div', { class: 'graph-card__head' }, h('strong', {}, spec.label),
-      h('button', { type: 'button', class: 'notice__close', 'aria-label': 'Close graph', onclick: () => app.change('view', 'graph', 'none') }, '×')), graph.element);
+      h('button', { type: 'button', class: 'notice__close', 'aria-label': 'Close graph', onclick: () => app.change('view', 'graph', 'none') }, '×')), graph.element, ...[graphKey(spec)].filter(Boolean));
     card = { refresh: () => spec.fill(graph, app) };
     card.refresh();
+    app.viewer.cover(innerWidth > 1000 ? box.offsetWidth + 12 : 0);
   };
   app.on('graph', showGraph);
   app.on('scene', showGraph);
@@ -141,7 +144,7 @@ function overPicture(app) {
     const { area, perimeter } = polygonSize(points);
     const { view } = app.scene, quantity = shownQuantity(app.scene), value = app.frame.cellValues?.[p.cell];
     const rows = [['area', format(area)], ['shape index', (perimeter / Math.sqrt(area)).toFixed(2)], [wound ? 'sides' : 'neighbours', String(points.length)]];
-    if (!wound && quantity && Number.isFinite(value) && !['area', 'shape', 'sides'].includes(view.cells)) rows.unshift([quantity.label.toLowerCase(), format(value) + (quantity.unit ?? '')]);
+    if (!wound && quantity && Number.isFinite(value) && !['area', 'shape', 'sides'].includes(view.cells)) rows.unshift(quantity.names ? ['', quantity.names[value]] : [quantity.label.toLowerCase(), format(value) + (quantity.unit ?? '')]);
     box.replaceChildren(h('div', { class: 'hover-card__title' }, wound ? 'Wound' : `Cell ${g.c.cellId[p.cell]}`),
       ...rows.map(([name, text]) => h('div', {}, h('strong', {}, text), ` ${name}`)));
     const { width, height } = app.viewer.camera;
@@ -163,6 +166,7 @@ function overPicture(app) {
       title = c.kind === 'wound' ? 'Wound' : `Cell ${c.id}`;
       rows = [['area', format(c.area)], ['perimeter', format(c.perimeter)], ['shape', (c.perimeter / Math.sqrt(c.area)).toFixed(3)], ['sides', String(c.sides)]];
       if (c.kind === 'cell') rows.push(['A₀', format(c.A0)], ['P₀', format(c.P0)], ['pressure', format(c.pressure)], ['energy', format(c.energy)]);
+      if (c.kind === 'cell' && usesMyosin(app.scene)) rows.push(['myosin', format(c.myosin)], ['type', c.type ? 'active' : 'passive']);
       if (c.leaving) rows.push(['', 'Leaving the tissue.']);
       else if (c.goal !== c.size) rows.push(['', c.goal > c.size ? 'Growing.' : 'Shrinking.']);
     } else if (cells.length > 1) {
@@ -180,6 +184,7 @@ function overPicture(app) {
         ['remove', 'Remove', edit('remove')], ['cut', 'Cut', edit('cut')], ['divide', 'Divide', edit('divide', { grow: growth.daughtersGrow })],
         ['grow', 'Grow', edit('resize', { factor: growth.step })], ['shrink', 'Shrink', edit('resize', { factor: 1 / growth.step })],
         ...(cells.length > 1 ? [['fuse', 'Fuse', edit('fuse')]] : []),
+        app.allActive(cells) ? ['calm', 'Make passive', edit('calm')] : ['activate', 'Make active', edit('activate')],
       ];
     const what = `${title}|${actions.map((a) => a[0])}|${growth.step}|${growth.daughtersGrow}`, box = $('inspector');
     const list = () => h('dl', {}, ...rows.flatMap(([name, value]) => (name ? [h('dt', {}, name), h('dd', {}, value)] : [h('dd', { class: 'inspector__wide' }, value)])));

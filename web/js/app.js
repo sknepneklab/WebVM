@@ -5,6 +5,7 @@
 // needs to know. Parts of the page listen with on().
 
 import { EXAMPLES } from '../examples/index.js';
+import { ajmRemarks, ajmScript, ajmTissue } from './ajm.js';
 import { EngineClient } from './engine-client.js';
 import { T1Experiment } from './experiments/t1.js';
 import { clone, defaultScene, readScene, tissueOptions } from './scene.js';
@@ -65,6 +66,7 @@ export class App {
     this.history.add({
       time: s.time, energy: s.energy / s.cells, shape: frame.meanShape, exchanges: s.lastingFlips / s.cells,
       msd: frame.msd / s.cellSize ** 2, woundArea: frame.woundArea / s.cellSize ** 2, flips: s.flips, cells: s.cells, wounds: s.wounds, area: s.meanArea,
+      elongation: frame.elongation.total, byNeighbours: frame.elongation.rearranged, byShape: frame.elongation.cells,
     });
     this.#prune();
     this.viewer.show(frame);
@@ -151,12 +153,13 @@ export class App {
     }
     if (group === 'view') {
       this.show();
-      if (key === 'cells') this.sidebar.renderPanel();
+      if (['cells', 'junctions', 'flow', 'tensors'].includes(key)) this.sidebar.renderPanel();
       if (key === 'graph') this.emit('graph');
       return;
     }
     this.#sendSettings();
-    if (group === 'mechanics' || group === 'activity' || key === 'noise') {
+    if (key === 'axis' || key === 'which' || (group === 'wet' && key === 'enabled')) this.sidebar.renderPanel();
+    if (group === 'mechanics' || group === 'activity' || group === 'wet' || key === 'noise') {
       clearTimeout(this.remeasure);
       this.remeasure = setTimeout(() => this.measureAgain(), 300);
     }
@@ -194,7 +197,8 @@ export class App {
   async show() {
     const { cells, junction } = this.selection;
     await this.engine.send('show', {
-      cells: this.scene.view.cells, junctions: this.scene.view.junctions, arrows: this.scene.view.arrows, cell: cells.size === 1 ? [...cells][0] : -1, junction,
+      ...Object.fromEntries(['cells', 'junctions', 'arrows', 'flow', 'tensors', 'square', 'memory'].map((key) => [key, this.scene.view[key]])),
+      cell: cells.size === 1 ? [...cells][0] : -1, junction,
     });
     this.viewer.invalidate();
   }
@@ -271,8 +275,8 @@ export class App {
   // ------------------------------------------------------------ measurement
 
   #runName() {
-    const { mechanics: { p0 }, activity: { v0, Dr } } = this.scene;
-    return v0 > 0 ? `p₀ = ${p0}, v₀ = ${v0}, Dᵣ = ${Dr}` : `p₀ = ${p0}`;
+    const { mechanics: { p0 }, activity: { v0, Dr, zeta }, wet } = this.scene;
+    return [`p₀ = ${p0}`, ...(wet.enabled ? ['wet friction'] : []), ...(v0 > 0 ? [`v₀ = ${v0}`, `Dᵣ = ${Dr}`] : []), ...(zeta !== 0 ? [`ζ = ${zeta}`] : [])].join(', ');
   }
 
   /** Measure displacements from here on. The finished run stays in the graph. */
@@ -308,6 +312,7 @@ export class App {
     for (const id of [...(payload.cells ?? []), ...(payload.lines ?? []).map((line) => line.cell)]) this.viewer.trails.delete(id);
     if (remark) this.notice(`Only a part of it could be done. ${remark}`);
     else if (!this.running && ['remove', 'resize'].includes(what)) this.notice('Press Run to see it happen.');
+    else if (what === 'activate' && this.scene.activity.zeta === 0) this.notice('These cells will be active once the strength of the active stress is not zero. Set it on the Tissue tab.');
     this.show();
     return true;
   }
@@ -335,6 +340,12 @@ export class App {
   selectedCells() {
     const { c, placeOfCell } = this.viewer.geometry;
     return [...this.selection.cells].filter((id) => c.cellKind[placeOfCell.get(id)] === 0);
+  }
+
+  /** Are all of these cells active? */
+  allActive(ids) {
+    const { c, placeOfCell } = this.viewer.geometry;
+    return ids.every((id) => c.cellType[placeOfCell.get(id)] !== 0);
   }
 
   useTool(tool) {
@@ -433,6 +444,21 @@ export class App {
     const table = await this.engine.send('table'), names = Object.keys(table);
     const rows = table.id.map((_, i) => names.map((name) => (Number.isNaN(table[name][i]) ? '' : table[name][i])).join(','));
     download(this.fileName('cells', 'csv'), `${[names.join(','), ...rows].join('\n')}\n`, 'text/csv');
+  }
+
+  /** The tissue or the run script for AJM. The run pauses, so that the two belong together. Returns what AJM does differently. */
+  async saveForAJM(what) {
+    if (this.running) await this.pause();
+    const { state, status, changing } = await this.engine.send('state'), remarks = ajmRemarks(this.scene, state, status, changing);
+    const name = (part, extension) => `vertex-model-${this.scene.id}-${part}-t${status.time.toFixed(1)}.${extension}`;
+    if (what === 'tissue') download(name('ajm', 'json'), JSON.stringify(ajmTissue(state, status)), 'application/json');
+    else download(name('ajm-run', 'py'), ajmScript(this.scene, state, status, name('ajm', 'json'), remarks), 'text/x-python');
+    return remarks;
+  }
+
+  async saveTensors() {
+    const rows = await this.engine.send('tensors', { square: this.scene.view.square });
+    download(this.fileName('tensors', 'csv'), `${['tensor,x,y,xx,xy,yy', ...rows.map((row) => row.join(','))].join('\n')}\n`, 'text/csv');
   }
 
   saveHistory() {

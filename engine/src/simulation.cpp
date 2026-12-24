@@ -19,6 +19,7 @@ namespace webvm
     _forces.add("perimeter");
     _forces.add("margin");
     _forces.add("propulsion");
+    _forces.add("nematic");
   }
 
   namespace
@@ -40,13 +41,17 @@ namespace webvm
     _growth.cell_area = _cell_size*_cell_size;
     _targets.clear();
     _topology.reset();
+    _wet.reset();
     // Directions have random numbers of their own, so that they do not change the noise of a passive run.
     RNG directions(seed ^ 0x9e3779b9u);
     for (FH fh : _tissue.faces())
       fh->data().n = random_direction(directions);
     set_target(0, _cell_size*_cell_size, 3.7);
     set_t1_lengths(0.03, 0.045);
-    refresh();
+    _most_type = 0;
+    start_myosin(Myosin::Start::Even);
+    _flow.start(_tissue);
+    _graner.start(_tissue, _cell_size*_cell_size);
   }
 
   void Simulation::create_periodic(const TissueSpec& spec, std::uint32_t seed)
@@ -77,17 +82,63 @@ namespace webvm
     if (type < 0)
       throw std::invalid_argument("There is no such cell type.");
     if (type >= static_cast<int>(_targets.size()))
-      _targets.resize(type + 1);
+      _targets.resize(type + 1, target(0));
     _targets[type] = {A0, p0};
     for (FH fh : _tissue.faces())
-      if (fh->is_cell() && fh->data().type == type)
+      if (fh->is_cell())
         set_preferred(fh);
+  }
+
+  void Simulation::set_type(const std::vector<int>& cells, int type)
+  {
+    if (type < 0 || type > 100)
+      throw std::invalid_argument("There is no such cell type.");
+    for (int id : cells)
+    {
+      FH fh = _tissue.face(id);
+      if (!fh.valid() || fh->erased || !fh->is_cell())
+        throw std::invalid_argument("This cell no longer exists.");
+      if (fh->data().type == type)
+        continue;
+      fh->data().type = type;
+      set_preferred(fh);
+      for (HE he : _tissue.around(fh))
+        he->data().renew();                    // its myosin follows from the stress; see refresh
+    }
+    _most_type = std::max(_most_type, type);
+    _myosin.reset();
+    _topology.touch();
+    refresh();
+  }
+
+  void Simulation::hold_outline(bool held)
+  {
+    for (VH vh : _tissue.vertices())
+      vh->fixed = held && _tissue.on_outline(vh);
+    _constraints.reset();
+    _wet.reset();
+  }
+
+  void Simulation::start_myosin(Myosin::Start how)
+  {
+    _myosin.start(_tissue, how);
+    refresh();
+  }
+
+  bool Simulation::has_myosin() const
+  {
+    for (int type = 0; type <= _most_type; type++)
+      if (_myosin.m0[type] > 0.0)
+        return true;
+    return false;
   }
 
   const Simulation::Target& Simulation::target(int type) const
   {
     static const Target standard;
-    return type >= 0 && type < static_cast<int>(_targets.size()) ? _targets[type] : standard;
+    if (_targets.empty())
+      return standard;
+    return type >= 0 && type < static_cast<int>(_targets.size()) ? _targets[type] : _targets[0];
   }
 
   void Simulation::set_preferred(FH cell)
@@ -110,14 +161,15 @@ namespace webvm
   int Simulation::run(int n)
   {
     _message.clear();
-    if (!(_integrator.dt > 0.0) || !(_integrator.friction > 0.0) || !(_integrator.temperature >= 0.0))
+    if (!(_integrator.dt > 0.0) || !(_integrator.friction >= 0.0) || !(_integrator.temperature >= 0.0) || (_integrator.friction == 0.0 && !_wet.enabled))
     {
-      _message = "The time step and the friction must be positive, and the noise must not be negative.";
+      _message = "The time step must be positive, the noise must not be negative, and there must be friction.";
       return 0;
     }
     // Velocities of cells are averages over the last few steps. In a single step a very short junction can flutter.
     const int start = std::max(0, n - 10);
     std::vector<Vec> before;
+    const bool myosin = has_myosin();
     int done = 0;
     while (done < n)
     {
@@ -128,15 +180,29 @@ namespace webvm
           before[fh.idx()] = fh->data().rc;
         }
       _forces.compute();
-      _message = _integrator.step(_tissue, _driver, _growth, _constraints, _rng, max_move*_cell_size);
+      _message = _integrator.step(_tissue, _wet, _topology.version(), _driver, _growth, _constraints, _rng, max_move*_cell_size);
       if (!_message.empty())
         break;
       _tissue.update_geometry();
       _forces.advance(_integrator.dt, _rng);
+      if (myosin)
+      {
+        _forces.compute_stress();
+        if (_wet.enabled && _myosin.viscous)
+          _wet.add_stress(_tissue);
+        if (_myosin.feedback)
+          _myosin.step(_tissue, _integrator.dt, _topology.version());
+      }
       _growth.step(_tissue, _integrator.dt);
       const bool driven = _driver.step(_tissue, _topology, _integrator.dt);
       if (_topology.step() || driven)
+      {
         _constraints.reset();
+        if (_myosin.unfilled(_tissue))
+          _myosin.fill(_tissue);              // from the stress before the flip, as in AJM
+      }
+      _flow.step(_tissue, _integrator.dt);
+      _graner.step(_tissue, _integrator.dt);
       _time += _integrator.dt;
       _steps++;
       done++;
@@ -173,8 +239,14 @@ namespace webvm
   void Simulation::refresh()
   {
     _tissue.update_geometry();
+    if (_myosin.unfilled(_tissue))
+    {
+      _forces.compute_stress();
+      _myosin.fill(_tissue);
+    }
     _forces.compute();
     _forces.compute_stress();
+    _wet.add_stress(_tissue);
   }
 
   //! What has to follow every change made by hand.
@@ -182,8 +254,17 @@ namespace webvm
   {
     if (ok)
     {
+      for (VH vh : _tissue.vertices())
+      {
+        if (vh->fixed && !_tissue.on_outline(vh))
+          vh->fixed = false;                  // a new cell covers it
+        vh->data().vel = Vec();               // not known until the next step
+      }
       _constraints.reset();
+      _wet.reset();
       refresh();
+      _flow.skip(_tissue);
+      _graner.skip(_tissue);
     }
     return ok;
   }

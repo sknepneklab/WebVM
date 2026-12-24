@@ -48,6 +48,9 @@ namespace webvm
       Force& operator=(const Force&) = delete;
       virtual ~Force() = default;
 
+      //! Work out what depends on whole cells. Called before add_forces and add_stress, once the geometry is up to date.
+      virtual void prepare(Tissue&) { }
+
       //! Add what acts along one junction to the forces on its two ends and to its tension.
       /*! As in AJM, the force on a vertex is a sum over the junctions that meet
        *  there. Here both ends of a junction are dealt with at once.

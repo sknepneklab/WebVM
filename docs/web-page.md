@@ -9,9 +9,10 @@ The engine runs in a Web Worker, so the page stays responsive however large the 
 | File in `web/js` | Task |
 |---|---|
 | `app.js` | The state of the page: scene, selection, tool, history. Everything else talks to this |
-| `worker.js`, `engine-client.js`, `analysis.js` | The engine's side, the page's side of the messages, and the displacement of cells |
+| `worker.js`, `engine-client.js`, `analysis.js` | The engine's side, the page's side of the messages, and the displacement of cells and elongation of a region |
 | `scene.js` | All settings, their defaults and limits. Exported files have this format too |
-| `view/` | Drawing: WebGL for cells and junctions, a second canvas on top for marks and tools |
+| `ajm.js` | The tissue as a JSON file for AJM and the Python script to run it |
+| `view/` | Drawing: WebGL for cells and junctions, a second canvas on top for marks and tools. `fields.js` draws the flow and the bars |
 | `tools/` | The tools in the toolbar |
 | `ui/` | Panels, legends, graphs, icons |
 | `experiments/` | The driven T1 |
@@ -31,15 +32,28 @@ The engine runs in a Web Worker, so the page stays responsive however large the 
 | Flip a junction | F | Push it through a T1 | |
 | Add a cell | A | At the edge of an open tissue | |
 
-The card of the selection has the same actions for all selected cells. Other keys: Space runs and pauses, the full stop makes a few steps, 0 shows the whole tissue, Delete removes selected cells or cuts a selected junction, Escape gives up a stroke, then the tool, then the selection.
+The card of the selection has the same actions for all selected cells. It also makes cells active or passive. Other keys: Space runs and pauses, the full stop makes a few steps, 0 shows the whole tissue, Delete removes selected cells or cuts a selected junction, Escape gives up a stroke, then the tool, then the selection.
 
 Removing, growing and flipping take time, so they need a running simulation. The other changes happen at once.
+
+## Going on with AJM
+
+The Export tab saves the tissue as it is now as a JSON file, and a Python script. The script reads the file and sets up the same model in AJM: forces, friction, myosin and T1s, converted to AJM's units. The tissue includes cell types, fixed vertices, the preferred area and perimeter of every cell, its direction, and the myosin of every side. With both files in one folder:
+
+```bash
+PYTHONPATH=<AJM>/build python3 vertex-model-streak-ajm-run-t0.0.py --time 100 --every 5 --output results
+```
+
+The results are VTP files for ParaView and JSON files, which AJM and AJMAnalysis read. AJM prints warnings that `use_cell_type` overrides what was read from the file. This is intended: the stiffnesses come from the script, and the rest is not affected.
+
+The page and the script list what AJM does differently for the tissue at hand. [How WebVM differs from AJM](ajm-differences.md) has the details and the checks. A script with viscous stress in the feedback stops if AJM is too old to know the option `myosin_stress`.
 
 ## Adding things
 
 - **A tool:** write an object like those in `tools/` and add it to the list in `tools/index.js`, where its parts are described.
 - **An example:** copy a file in `web/examples`, change it and add it to `examples/index.js`. It contains the settings that differ from the defaults and the text of the guide.
-- **A setting:** add its default and limits to `scene.js`, a control to `ui/panels.js`, and pass it on in `applySettings` in `worker.js`.
+- **A setting:** add its default and limits to `scene.js`, a control to `ui/panels.js`, and pass it on in `applySettings` in `worker.js`. If it changes the model, `ajm.js` has to know about it too.
 - **A quantity for colouring:** compute it in `snapshot.cpp` in the engine, and describe its name, unit and colours in `view/colour.js`.
 - **Arrows:** `cell_vectors` in `snapshot.cpp` computes them, and `#drawArrows` in `view/viewer.js` draws them.
+- **Bars for a tensor:** compute it in `Snapshot::tensors` in the engine, and add its name to `TENSORS` in `view/fields.js` and to `scene.js`.
 - **A graph:** add it to `GRAPHS` in `ui/graphs.js`.

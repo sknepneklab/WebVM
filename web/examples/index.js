@@ -10,7 +10,8 @@
 import crawling from './crawling.js';
 import free from './free.js';
 import rigidity from './rigidity.js';
+import streak from './streak.js';
 import t1 from './t1.js';
 import wound from './wound.js';
 
-export const EXAMPLES = [free, rigidity, crawling, t1, wound];
+export const EXAMPLES = [free, rigidity, crawling, t1, wound, streak];

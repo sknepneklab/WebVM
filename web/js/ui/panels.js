@@ -2,10 +2,12 @@
 
 import { EXAMPLES } from '../../examples/index.js';
 import { REFERENCES } from '../references.js';
+import { usesMyosin } from '../scene.js';
 import { CELL_QUANTITIES, JUNCTION_QUANTITIES, shownQuantity } from '../view/colour.js';
+import { TENSORS } from '../view/fields.js';
 import { controls, live, metrics } from './controls.js';
 import { download, format, h } from './dom.js';
-import { GRAPHS, histogram } from './graphs.js';
+import { GRAPHS, graphKey, histogram } from './graphs.js';
 
 const p0 = '<i>p</i><sub>0</sub>', A0 = '<i>A</i><sub>0</sub>', kA = '<i>k</i><sub>A</sub>', kP = '<i>k</i><sub>P</sub>';
 const v0 = '<i>v</i><sub>0</sub>', Dr = '<i>D</i><sub>r</sub>';
@@ -22,7 +24,7 @@ export function panels(app) {
       section('Tissue',
         choice('tissue', 'boundary', 'Boundary', [['periodic', 'Periodic'], ['open', 'Open']]),
         open && choice('tissue', 'shape', 'Outline', [['disc', 'Disc'], ['rectangle', 'Rectangle']]),
-        slider('tissue', 'cells', 'Number of cells', { min: open ? 7 : 25, max: 1500, step: 1, onRelease: true }),
+        slider('tissue', 'cells', 'Number of cells', { min: open ? 7 : 25, max: 2500, step: 1, onRelease: true }),
         choice('tissue', 'sizeBy', 'Set the size by', [['cell', 'Mean cell area'], ['box', open ? 'Tissue size' : 'Box size']]),
         !box && slider('tissue', 'cellArea', 'Mean cell area', { min: 0.25, max: 4, step: 0.05, onRelease: true }),
         !box && !disc && slider('tissue', 'aspect', 'Width / height', { min: 0.25, max: 4, step: 0.05, onRelease: true }),
@@ -59,23 +61,68 @@ export function panels(app) {
         slider('mechanics', 'kA', `Area stiffness ${kA}`, { min: 0, max: 10, step: 0.05 }),
         slider('mechanics', 'kP', `Perimeter stiffness ${kP}`, { min: 0, max: 10, step: 0.05 })),
       section('Self-propulsion',
-        slider('activity', 'v0', `Speed ${v0}`, { min: 0, max: 1, step: 0.01, hint: 'Every cell pushes itself along a direction of its own. If all of them push the same way, the tissue moves with this speed.' }),
+        slider('activity', 'v0', app.scene.wet.enabled ? `Push ${v0}` : `Speed ${v0}`, { min: 0, max: 1, step: 0.01, hint: `Every cell pushes itself along a direction of its own. ${app.scene.wet.enabled ? `The force is 2${v0}. How fast the cells get depends on the friction.` : 'If all of them push the same way, the tissue moves with this speed.'}` }),
         slider('activity', 'Dr', `Turning rate ${Dr}`, { min: 0, max: 3, step: 0.05, hint: `Directions turn at random. A cell forgets where it was heading after a time of about 1/${Dr}.` }),
         h('div', { class: 'model-status' }, live(app, () => {
           const { v0: v, Dr: rate } = app.scene.activity;
           if (!(v > 0)) return 'The cells do not push.';
-          return rate > 0 ? `A cell keeps its direction for a time of about ${format(1 / rate)}. A tissue that moves as one gets ${format(v / rate)} far in that time.` : 'The cells never turn.';
+          if (!(rate > 0)) return 'The cells never turn.';
+          return `A cell keeps its direction for a time of about ${format(1 / rate)}.${app.scene.wet.enabled ? '' : ` A tissue that moves as one gets ${format(v / rate)} far in that time.`}`;
         }))),
-      section('Free edges',
+      activeStress(),
+      ...(usesMyosin(app.scene) ? [myosin()] : []),
+      frictionSection(),
+      section('Edges',
+        open && checkbox('mechanics', 'holdOutline', 'Hold the outline in place'),
         slider('mechanics', 'woundTension', 'Line tension around wounds', { min: 0, max: 5, step: 0.05, hint: 'Acts like a purse string that pulls a wound shut.' }),
         open && slider('mechanics', 'outlineTension', 'Line tension of the outline', { min: 0, max: 5, step: 0.05 })),
       section('Growth and division',
         checkbox('growth', 'daughtersGrow', 'Daughters grow to the size of their parent'),
         slider('growth', 'rate', 'Growth rate', { min: 0.01, max: 1, step: 0.01, hint: 'Change of the preferred area per unit time, in units of <i>A</i><sub>0</sub>. Removed cells shrink at the same rate.' }),
         slider('growth', 'step', 'Grow by this factor', { min: 1.05, max: 3, step: 0.05, hint: 'For each click with the tool.' })),
-      section('Noise',
+      !app.scene.wet.enabled && section('Noise',
         slider('dynamics', 'noise', 'Strength of the noise <i>T</i>', { min: 0, max: 0.05, step: 0.0005, hint: 'Shakes every vertex. A free vertex would diffuse with constant <i>T</i>/<i>ζ</i>.' })),
     );
+  }
+
+  function frictionSection() {
+    const { wet } = app.scene;
+    return section('Friction',
+      choice('wet', 'enabled', 'Cells rub against', [[false, 'The surface'], [true, 'Each other']]),
+      !wet.enabled && slider('dynamics', 'friction', 'Friction with the surface <i>ζ</i>', { min: 0.1, max: 10, step: 0.1 }),
+      wet.enabled && [
+        slider('wet', 'contact', 'Between neighbours <i>ζ</i><sub>c</sub>', { min: 0, max: 10, step: 0.1, hint: 'Resists cells that slide past each other.' }),
+        slider('wet', 'shape', 'Inside a cell <i>η</i>', { min: 0, max: 5, step: 0.05, hint: 'Resists changes of the shape of a cell. If it is small, the time step has to be small too.' }),
+        slider('wet', 'side', 'Along junctions <i>ζ</i><sub>s</sub>', { min: 0, max: 5, step: 0.05, hint: 'Resists junctions that stretch, shrink or turn.' }),
+        slider('wet', 'surface', 'With the surface <i>ζ</i>', { min: 0, max: 1, step: 0.01, hint: 'On top of the others. The larger it is, the less far a flow reaches.' }),
+        usesMyosin(app.scene) && checkbox('wet', 'inMyosin', 'Myosin also feels the viscous stress'),
+        h('p', { class: 'help-text' }, `There is no noise with this kind of friction. ${wet.surface > 0 || app.scene.mechanics.holdOutline ? '' : 'Nothing holds the tissue in place, so its mean velocity is set to zero.'}`),
+      ]);
+  }
+
+  function activeStress() {
+    const radius = (key, label) => slider('activity', key, label, { min: key === 'separation' ? 0 : 0.2, max: 1.5, step: 0.01, onRelease: true });
+    return section('Active stress',
+      h('p', { class: 'equation', html: '<b>σ</b><sub>active</sub> = −<i>ζ</i> <b>Q</b>' }),
+      slider('activity', 'zeta', 'Strength <i>ζ</i>', { min: -2, max: 2, step: 0.05, hint: 'Below zero a cell contracts along its axis. Above zero it extends along it. At zero it is passive.' }),
+      select('activity', 'axis', 'The axis of a cell follows from', [['shape', 'Its shape'], ['myosin', 'The myosin on its junctions'], ['both', 'Shape and myosin']]),
+      choice('activity', 'which', 'Active cells', [['all', 'All'], ['crescent', 'A crescent']]),
+      app.scene.activity.which === 'crescent' && [
+        radius('outer', 'Inside a circle of this radius'),
+        radius('inner', 'Outside a circle of this radius'),
+        radius('separation', 'which is higher up by'),
+        h('p', { class: 'help-text' }, 'All three are in units of the radius of the tissue.'),
+      ],
+      h('p', { class: 'help-text' }, 'You can also select cells in the picture and make them active or passive. Reset brings back what is set here.'));
+  }
+
+  function myosin() {
+    return section('Myosin',
+      checkbox('myosin', 'feedback', 'Myosin follows the stress'),
+      slider('myosin', 'tau', 'Response time <i>τ</i>', { min: 1, max: 100, step: 1 }),
+      slider('myosin', 'shells', 'Neighbour shells', { min: 0, max: 6, step: 1, hint: 'A cell averages the stress over active cells up to this many neighbours away. At 0 it feels only its own.' }),
+      choice('myosin', 'start', 'Myosin at the start', [['x', 'Left to right'], ['even', 'Even']]),
+      h('p', { class: 'help-text' }, 'With the first choice there is more myosin on junctions that run from left to right. Changing it gives all active cells new myosin at once.'));
   }
 
   // --------------------------------------------------------------- Display
@@ -89,14 +136,24 @@ export function panels(app) {
         select('view', 'junctions', 'Junctions', names(JUNCTION_QUANTITIES)),
         select('view', 'map', 'Colours for amounts', [['viridis', 'Viridis'], ['blues', 'Blues']]),
         h('label', { class: 'checkbox' }, held, 'Keep the present colour range'),
-        h('p', { class: 'help-text' }, 'Shape, area, pressure and tension have a natural reference value. They are always shown in blue below it and red above. The direction of the push only shows if the cells push themselves.')),
+        h('p', { class: 'help-text' }, 'Shape, area, pressure and tension have a natural reference value. They are always shown in blue below it and red above. The direction of the push only shows if the cells push themselves, and myosin only if it is in use.')),
       section('Lines and marks',
         slider('view', 'lineWidth', 'Width of junctions', { min: 0, max: 3, step: 0.1 }),
         checkbox('view', 'trails', 'Paths of cell centres'),
         checkbox('view', 'centres', 'Cell centres'),
-        select('view', 'arrows', 'Arrows', [['none', 'None'], ['direction', 'Direction of the push'], ['velocity', 'Velocity']]),
+        checkbox('view', 'region', 'Outline of the active region'),
+        select('view', 'arrows', 'Arrows on cells', [['none', 'None'], ['direction', 'Direction of the push'], ['velocity', 'Velocity']]),
         app.scene.tissue.boundary === 'periodic' && checkbox('view', 'box', 'Periodic box'),
         app.scene.tissue.boundary === 'periodic' && checkbox('view', 'copies', 'Periodic copies')),
+      section('Flow and deformation',
+        select('view', 'flow', 'Flow of the tissue', [['none', 'Not shown'], ['arrows', 'Arrows'], ['tracers', 'Moving tracers']]),
+        app.scene.view.flow === 'tracers' && h('p', { class: 'help-text' }, 'Tracers move while the simulation runs. They follow the flow much faster than the cells do.'),
+        select('view', 'tensors', 'Bars', [['none', 'Not shown'], ...Object.entries(TENSORS).filter(([key, t]) => !t.needs || t.needs(app.scene) || key === app.scene.view.tensors).map(([key, t]) => [key, t.label])]),
+        app.scene.view.tensors !== 'none' && [
+          h('p', { class: 'help-text' }, `A bar lies along ${TENSORS[app.scene.view.tensors].about}. Its length is half the difference between this direction and the one across it.`),
+          slider('view', 'square', 'Average over squares of', { min: 1, max: 10, step: 1, hint: 'In units of the cell size. At 1 every cell has its own bar.' }),
+        ],
+        slider('view', 'memory', 'Average over a time of', { min: 0.5, max: 50, step: 0.5, hint: 'For the flow, the rates, spreading and rotation.' })),
       section('Graph on the picture',
         select('view', 'graph', 'Show', [['none', 'None'], ...Object.entries(GRAPHS).map(([key, g]) => [key, g.label])])),
     );
@@ -107,6 +164,7 @@ export function panels(app) {
     const status = (read) => () => (app.frame ? read(app.frame.status, app.frame) : NaN);
     panel.append(h('section', { class: 'panel-section' }, h('h2', {}, 'Now'), metrics(app, [
       ['Cells', status((s) => String(s.cells))],
+      ['Active cells', status(() => String(app.viewer.geometry.c.cellType.filter((type, k) => type && !app.viewer.geometry.c.cellKind[k]).length))],
       ['Wounds', status((s) => String(s.wounds))],
       ['Mean area ⟨<i>A</i>⟩', status((s) => s.meanArea)],
       ['Mean shape index', status((s, f) => f.meanShape.toFixed(3))],
@@ -125,8 +183,9 @@ export function panels(app) {
     for (const [key, spec] of Object.entries(GRAPHS)) {
       if (key === 'barrier' && !app.t1.x.length && !app.t1.past.length) continue;
       if (key === 'wound' && !app.history.rows.some((row) => row.woundArea > 0)) continue;
+      if (key === 'elongation' && app.scene.activity.zeta === 0) continue;
       const graph = spec.make();
-      panel.append(h('section', { class: 'panel-section' }, h('h2', {}, spec.label), graph.element,
+      panel.append(h('section', { class: 'panel-section' }, h('h2', {}, spec.label), graph.element, graphKey(spec),
         key === 'msd' && h('div', { class: 'action-row action-row--single' }, button('Start measuring from now', () => app.measureAgain()))));
       app.shownGraphs.add({ element: graph.element, refresh: () => spec.fill(graph, app) });
     }
@@ -138,7 +197,7 @@ export function panels(app) {
       section('Time',
         slider('dynamics', 'stepsPerFrame', 'Steps per frame', { min: 1, max: 100, step: 1, hint: 'How fast the simulation runs on screen.' }),
         slider('dynamics', 'dt', 'Time step Δ<i>t</i>', { min: 0.001, max: 0.05, step: 0.001, hint: 'Has to be shorter for stiffer or larger cells. The run stops if it is too long.' }),
-        slider('dynamics', 'friction', 'Friction <i>ζ</i>', { min: 0.1, max: 10, step: 0.1 })),
+        h('p', { class: 'help-text' }, 'Friction is on the Tissue tab.')),
       section('T1 transitions',
         checkbox('flips', 'enabled', 'Short junctions flip'),
         slider('flips', 'minLength', 'Flip below this length', { min: 0.005, max: 0.1, step: 0.005 }),
@@ -163,6 +222,11 @@ export function panels(app) {
         }
       },
     });
+    const remarks = h('div', { class: 'help-text', role: 'status' });
+    const forAJM = async (what) => {
+      const list = await app.saveForAJM(what);
+      remarks.replaceChildren(...(list.length ? [h('p', {}, 'What will be different in AJM:'), h('ul', {}, ...list.map((text) => h('li', {}, text)))] : []));
+    };
     const scene = () => JSON.stringify({ ...app.scene, id: 'free' }, null, 2);
     const group = (title, text, ...children) => h('section', { class: 'panel-section' }, h('h2', {}, title),
       h('p', { class: 'panel-section__desc' }, text), h('div', { class: 'action-row' }, ...children));
@@ -170,9 +234,11 @@ export function panels(app) {
       group('Picture', 'The tissue as it is on screen, as a PNG file.', button('Save picture', () => app.savePicture())),
       group('Settings', 'All settings as a JSON file. Loading it makes the same tissue again. Cuts and other changes made by hand are not included.',
         button('Save settings', () => download('vertex-model-scene.json', scene(), 'application/json')), button('Load settings', () => input.click())),
-      group('Data', 'Tables in CSV format: one row per cell as it is now, or one row per recorded instant.',
-        button('Cells', () => app.saveCells()), button('Time series', () => app.saveHistory())),
-      input, message,
+      group('Data', 'Tables in CSV format: one row per cell as it is now, or one row per recorded instant. Tensors are averaged over the squares set on the Display tab.',
+        button('Cells', () => app.saveCells()), button('Time series', () => app.saveHistory()), button('Tensors', () => app.saveTensors())),
+      group('Go on with AJM', 'The tissue as it is now as a JSON file that AJM reads, and a Python script that runs it in AJM with the present settings. Keep both in one folder.',
+        button('Tissue', () => forAJM('tissue')), button('Run script', () => forAJM('script'))),
+      remarks, input, message,
       h('section', { class: 'panel-section' }, h('h2', {}, 'Settings now'),
         h('textarea', { readonly: true, 'aria-label': 'Settings as JSON', spellcheck: 'false' }, scene())),
     );
@@ -203,13 +269,28 @@ export function panels(app) {
       rich('p', `${A0} need not equal the area the cells really have. If it does not, a confined tissue is <b>frustrated</b>: it stays under pressure or tension.`),
       rich('p', '<i>ζ</i> d<b>r</b><sub><i>i</i></sub>/d<i>t</i> = −∂<i>E</i>/∂<b>r</b><sub><i>i</i></sub> + push + noise', { class: 'equation' }),
       rich('p', 'Inertia plays no role on the scale of a cell. Every vertex moves with a velocity proportional to the force on it.'),
+      h('h3', {}, 'Friction'),
+      rich('p', 'Above, every vertex rubs against a surface that does not move. A flow then fades away close to where it is driven. In many tissues cells rub mostly against <b>each other</b>, and one that moves drags its neighbours along. The velocities <b>v</b> of all vertices are then coupled:'),
+      rich('p', '<i>ζ</i> <b>v</b><sub><i>i</i></sub> + Σ<sub>pairs of cells</sub> <i>ζ</i><sub>c</sub> (<b>V</b> − <b>V</b>′) + Σ<sub>junctions</sub> <i>ζ</i><sub>s</sub> (<b>v</b><sub><i>i</i></sub> − <b>v</b><sub><i>j</i></sub>) + Σ<sub>cells</sub> <i>η</i> (<b>v</b><sub><i>i</i></sub> − <b>V</b>) = <b>F</b><sub><i>i</i></sub>', { class: 'equation' }),
+      rich('p', 'The velocity <b>V</b> of a cell is the mean over its <i>n</i> vertices. The terms with <b>V</b> are shared by these vertices, each with the weight 1/<i>n</i>. The engine solves these equations in every step. Without a surface, the forces of this <b>wet</b> friction add up to zero, and flows can reach across the whole tissue. It also causes a stress in the cells, the viscous stress.'),
       h('h3', {}, 'Self-propulsion'),
       rich('p', `Cells can crawl over the surface they sit on. Each cell has a direction <b>n</b> and pushes itself along it with a force <i>f</i> <b>n</b>, shared equally by its vertices. A vertex feels the pushes of all cells around it.`),
-      rich('p', `<i>f</i> = 2<i>ζ</i>${v0}, because a tissue has two vertices for every cell. The angle of <b>n</b> diffuses with the constant ${Dr}. The push does not come from an energy: it is work done by the cells.`),
+      rich('p', `<i>f</i> = 2<i>ζ</i>${v0}, because a tissue has two vertices for every cell. With wet friction <i>f</i> = 2${v0}. The angle of <b>n</b> diffuses with the constant ${Dr}. The push does not come from an energy: it is work done by the cells.`),
+      h('h3', {}, 'Active stress'),
+      rich('p', 'Cells can also pull or push on their neighbours along an axis of their own. The axis follows from the sides of the cell. With <b>t</b> for the direction of a side and <i>w</i> for its weight,'),
+      rich('p', '<b>Q</b> = Σ<sub>sides</sub> <i>w</i> <b>t</b>⊗<b>t</b> / Σ<sub>sides</sub> <i>w</i> − ½ <b>1</b>', { class: 'equation' }),
+      rich('p', 'The weight is the length of the side, its myosin, or the product of both. The cell then carries the stress −<i>ζ</i><b>Q</b>. For <i>ζ</i> &lt; 0 it contracts along its axis, and for <i>ζ</i> &gt; 0 it extends. Each side passes the stress on to the two vertices at its ends.'),
+      h('h3', {}, 'Myosin'),
+      rich('p', 'Every cell has its own myosin <i>m</i> on its side of each junction, between 0 and 1. With the feedback on, it follows the stress:'),
+      rich('p', 'd<i>m</i>/d<i>t</i> = [ (<b>t</b>·<b>n</b>)² − <i>m</i> ] / <i>τ</i>', { class: 'equation' }),
+      rich('p', 'Here <b>n</b> is the direction of the strongest tension, found from the stress averaged over the cell and the active cells around it. With wet friction you can choose whether the viscous stress is part of it. After a T1 the new sides start with the myosin that fits the stress of their cell.'),
+      h('h3', {}, 'Flow and deformation'),
+      rich('p', 'Cells jiggle much faster than the tissue flows. The flow is therefore an average over time and over the cells nearby.'),
+      rich('p', 'To measure deformation, the centres of neighbouring cells are joined by links <b>ℓ</b>. The mean <b>M</b> = ⟨<b>ℓ</b>⊗<b>ℓ</b>⟩ describes how long links are in each direction, and ½ log <b>M</b> gives the strain of the cells. Links that stretch or turn tell how fast the tissue deforms. Links that appear or disappear tell how much of this is due to rearrangements.'),
       h('h3', {}, 'Tension and pressure'),
-      rich('p', `Each of the two cells next to a junction pulls on it with 2${kP}(<i>P</i> − <i>P</i><sub>0</sub>). The junction tension is the sum. It is positive if the junction pulls its ends together. Pressure is positive if a cell pushes outwards.`),
+      rich('p', `Each of the two cells next to a junction pulls on it with 2${kP}(<i>P</i> − <i>P</i><sub>0</sub>). The junction tension is the sum. It is positive if the junction pulls its ends together. The active stress is not part of it. Pressure is positive if a cell pushes outwards.`),
     ));
-    panel.append(sources('About vertex models', ['farhadifar2007', 'fletcher2014', 'alt2017']));
+    panel.append(sources('About vertex models', ['farhadifar2007', 'fletcher2014', 'alt2017', 'lin2023', 'sknepnek2023', 'graner2008']));
   }
 
   function sources(title, keys) {
@@ -223,6 +304,7 @@ export function panels(app) {
       h('p', {}, h('b', {}, 'Rastko Sknepnek'), h('br'), 'University of Dundee'),
       h('p', {}, 'The engine is C++ compiled to WebAssembly and runs entirely in your browser. It is built on the core of AJM, a research code for tissue mechanics.'),
       h('p', {}, 'The look of the page is that of Active Matter Explorer.'),
+      h('p', {}, 'The equations of wet friction are solved with ', h('a', { href: 'https://eigen.tuxfamily.org', target: '_blank', rel: 'noopener' }, 'Eigen'), ', which is under the Mozilla Public License 2.0.'),
       h('p', {}, 'Released under the MIT licence.')));
   }
 

@@ -61,6 +61,17 @@ namespace webvm
 
     double trace() const { return xx + yy; }
     SymTensor& operator+=(const SymTensor& t) { xx += t.xx; xy += t.xy; yy += t.yy; return *this; }
+
+    //! Unit vector along the eigenvector with the largest eigenvalue. Its sign has no meaning.
+    Vec axis() const
+    {
+      const double angle = 0.5*std::atan2(2.0*xy, xx - yy);
+      return Vec(std::cos(angle), std::sin(angle));
+    }
   };
+
+  inline SymTensor operator*(double c, const SymTensor& t) { return SymTensor{c*t.xx, c*t.xy, c*t.yy}; }
+  inline Vec operator*(const SymTensor& t, const Vec& v) { return Vec(t.xx*v.x + t.xy*v.y, t.xy*v.x + t.yy*v.y); }
+  inline SymTensor outer(const Vec& v) { return SymTensor{v.x*v.x, v.x*v.y, v.y*v.y}; }
 
 }
