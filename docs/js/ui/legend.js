@@ -2,6 +2,7 @@
 
 import { shownOnJunctions, shownQuantity, unpack } from '../view/colour.js';
 import { TENSORS } from '../view/fields.js';
+import { shearMode } from '../scene.js';
 import { $, format, h } from './dom.js';
 
 /** What is coloured at the moment: [{ quantity, scale, colours, line }]. */
@@ -16,7 +17,7 @@ function active(app) {
 function scales(app) {
   const { view } = app.scene, { fields } = app.viewer, list = [];
   if (fields.hasFlow && view.flow !== 'none')
-    list.push({ title: 'Flow of the tissue', text: fields.flow.still ? 'nothing moves yet' : `${view.flow === 'arrows' ? 'longest arrows' : 'fastest'}: speed about ${format(fields.flow.unit.value, 2)}` });
+    list.push({ title: `Flow of the tissue${shearMode(app.scene) !== 'none' && !view.withShear ? ', less the shear' : ''}`, text: fields.flow.still ? 'nothing moves yet' : `${view.flow === 'arrows' ? 'longest arrows' : 'fastest'}: speed about ${format(fields.flow.unit.value, 2)}` });
   if (fields.hasTensors && view.tensors !== 'none')
     list.push({ title: TENSORS[view.tensors].label, text: fields.tensors.none ? 'nothing to show yet' : `longest bars: about ${format(fields.tensors.unit.value, 2)}` });
   return list;
@@ -105,7 +106,9 @@ export function drawLegends(ink, app, canvas, ratio) {
   const { mechanics, activity } = app.scene, s = app.frame.status;
   const push = activity.v0 > 0 ? ` · v₀ = ${activity.v0} · Dᵣ = ${activity.Dr}` : '';
   const stress = activity.zeta !== 0 ? ` · ζ = ${activity.zeta}` : '';
-  const line = `Vertex Model Explorer · ${s.cells} cells · p₀ = ${mechanics.p0} · A₀ = ${mechanics.A0}${push}${stress} · t = ${s.time.toFixed(1)}`;
+  const { shear } = app.scene, sheared = shearMode(app.scene) !== 'none' || s.strain !== 0 ? ` · γ = ${s.strain.toFixed(2)}${shear.mode === 'steady' ? ` · rate ${shear.rate}` : ''}` : '';
+  const time = shear.mode === 'quasistatic' ? '' : ` · t = ${s.time.toFixed(1)}`;
+  const line = `Vertex Model Explorer · ${s.cells} cells · p₀ = ${mechanics.p0} · A₀ = ${mechanics.A0}${push}${stress}${sheared}${time}`;
   ink.font = `11px ${font}`;
   ink.textAlign = 'left';
   const w = ink.measureText(line).width;

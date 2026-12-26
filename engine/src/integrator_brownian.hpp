@@ -23,7 +23,7 @@ namespace webvm
   {
     public:
 
-      double dt = 0.01;             //!< Time step
+      double dt = 0.01;             //!< Time step. While the tissue is sheared to and fro, the steps can be shorter
       double friction = 1.0;        //!< Friction of a vertex with the substrate, zeta. It can be zero if there is wet friction
       double temperature = 0.0;     //!< Strength of the noise, T; the diffusion constant of a free vertex is T/zeta
 
@@ -32,10 +32,11 @@ namespace webvm
        *  max_move, nothing moves and the reason is returned. The same happens
        *  if the usual size of a random kick is more than a quarter of max_move. The tissue is
        *  then still intact, so the run can go on with a smaller time step.
-       *  The version is that of the connectivity.
+       *  The version is that of the connectivity. If the box is being sheared,
+       *  the velocities are those relative to the shear.
        */
       std::string step(Tissue& tissue, WetFriction& wet, std::uint32_t version, JunctionDriver& driver, const Growth& growth,
-                       Constraints& constraints, RNG& rng, double max_move);
+                       Constraints& constraints, RNG& rng, double max_move, double dt, double shear_rate = 0.0);
   };
 
 }

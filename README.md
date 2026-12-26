@@ -14,12 +14,13 @@ A vertex model for tissue mechanics that runs in the browser. The engine is C++ 
 - Myosin on the junctions, which can follow the stress.
 - Two kinds of cells, active and passive. The active ones can form a crescent or be picked by hand. The outline of an open tissue can be held in place.
 - T1 transitions by flipping a junction, never at the outline of an open tissue.
+- Shear with Lees–Edwards boundary conditions: to and fro, at a steady rate, or step by step with the tissue at rest in between.
 - Wounds that close or gape, with an optional purse string around them.
 - Changes by hand, also while the simulation runs: cut, divide, remove, grow, shrink, fuse and add cells, and push a junction through a T1.
 - Cells coloured by shape, area, perimeter, pressure, shear stress, energy, speed, direction of the push, myosin, spreading, rotation or number of sides; junctions by tension, length or myosin. Arrows for pushes and velocities.
 - The flow of the tissue as arrows or moving tracers. Stress, strain and rates of deformation as bars.
-- Graphs of energy, shape, neighbour exchanges, displacement of cells, area of wounds and elongation of the active cells.
-- Examples with a guide: free exploration, stiff and floppy tissues, crawling cells, anatomy of a T1, cutting and healing, forming a streak.
+- Graphs of energy, shape, neighbour exchanges, displacement of cells, area of wounds, elongation of the active cells, stress against strain, and the moduli G′ and G″ against the frequency.
+- Examples with a guide: free exploration, stiff and floppy tissues, crawling cells, anatomy of a T1, small and large shear, cutting and healing, forming a streak.
 - Export of the picture, of data as tables, and of the tissue together with a Python script to go on in AJM.
 
 Still to come: cell types with their own mechanics, and pages that explain the model.

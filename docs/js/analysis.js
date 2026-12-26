@@ -1,10 +1,12 @@
 // Quantities worked out from a series of snapshots. Runs in the worker.
 
+import { Box } from './box.js';
+
 /** Follows the centres of cells through a periodic box and measures how far they have come. */
 export class Tracker {
   constructor() {
     this.cells = new Map();
-    this.box = [0, 0];
+    this.box = new Box();
   }
 
   /** Start measuring from here. */
@@ -22,16 +24,16 @@ export class Tracker {
   /** Leave cells out from now on, because their centres have jumped. */
   forget(ids) { for (const id of ids) this.cells.delete(id); }
 
-  /** Mean-square displacement since the mark, without the drift of the whole tissue. Cells born later do not count. */
-  update(ids, kinds, centres) {
-    const [lx, ly] = this.box;
+  /** Mean-square displacement since the mark, without the drift of the whole tissue and the shear of the box. Cells born later do not count. */
+  update(ids, kinds, centres, box) {
+    const sheared = box.strain - this.box.strain;
+    this.box = box;
     let n = 0, mx = 0, my = 0, m2 = 0;
     this.add(ids, kinds, centres, (k) => {
       const cell = this.cells.get(ids[k]);
       if (!cell) return;
-      let dx = centres[2 * k] - cell.x, dy = centres[2 * k + 1] - cell.y;
-      if (lx > 0) dx -= lx * Math.round(dx / lx);
-      if (ly > 0) dy -= ly * Math.round(dy / ly);
+      let [dx, dy] = box.fold(centres[2 * k] - cell.x, centres[2 * k + 1] - cell.y);
+      dx -= sheared * (cell.y + dy / 2);
       cell.x = centres[2 * k];
       cell.y = centres[2 * k + 1];
       cell.ux += dx;

@@ -1,5 +1,6 @@
 // The graphs of the page and the record of values behind them.
 
+import { shearMode } from '../scene.js';
 import { shownQuantity, unpack } from '../view/colour.js';
 import { h } from './dom.js';
 import { BarGraph, LineGraph } from './graph.js';
@@ -31,11 +32,12 @@ export class History {
     this.every *= 2;
   }
 
-  column(name, from = -Infinity) {
+  /** One value against another, from a given time on. */
+  column(name, from = -Infinity, against = 'time') {
     const x = [], y = [];
     for (const row of this.rows)
       if (row.time >= from) {
-        x.push(row.time);
+        x.push(row[against]);
         y.push(row[name]);
       }
     return { x, y };
@@ -51,23 +53,28 @@ function shortNames(names) {
 /** The names of the lines, for a graph that has several. */
 export const graphKey = (spec) => spec.key && h('div', { class: 'graph__key' }, ...spec.key.map((name) => h('span', {}, h('i'), name)));
 
+/** In quasi-static shear there is no time. The strain takes its place. */
+export const clock = (app) => (shearMode(app.scene) === 'quasistatic' ? 'strain' : 'time');
+const against = (app) => ({ xLabel: clock(app), xName: clock(app) });
+const column = (app, name) => app.history.column(name, -Infinity, clock(app));
+
 export const GRAPHS = {
   energy: {
     label: 'Energy per cell',
     make: () => new LineGraph('Energy per cell against time', { xLabel: 'time', yLabel: 'energy per cell', xName: 'time', yName: 'energy per cell', least: 1e-5 }),
-    fill: (graph, app) => graph.set([app.history.column('energy')]),
+    fill: (graph, app) => graph.set([column(app, 'energy')], against(app)),
   },
   shape: {
     label: 'Mean shape index',
     make: () => new LineGraph('Mean shape index against time', {
       xLabel: 'time', yLabel: 'mean P/√A', xName: 'time', yName: 'mean shape index', least: 0.05, reference: { value: 3.81, name: 'transition 3.81' },
     }),
-    fill: (graph, app) => graph.set([app.history.column('shape')]),
+    fill: (graph, app) => graph.set([column(app, 'shape')], against(app)),
   },
   exchanges: {
     label: 'Neighbour exchanges',
     make: () => new LineGraph('Neighbour exchanges per cell against time', { xLabel: 'time', yLabel: 'T1s per cell', xName: 'time', yName: 'T1s per cell', least: 0.05 }),
-    fill: (graph, app) => graph.set([app.history.column('exchanges')]),
+    fill: (graph, app) => graph.set([column(app, 'exchanges')], against(app)),
   },
   msd: {
     label: 'Displacement of cells',
@@ -95,7 +102,25 @@ export const GRAPHS = {
     key: ['total', 'by changing neighbours', 'by changing shape'],
     make: () => new LineGraph('Elongation of the active cells against time', { xLabel: 'time', yLabel: 'longer along y', xName: 'time', yName: 'total', least: 0.02 }),
     fill: (graph, app) => graph.set([['elongation', 'total'], ['byNeighbours', 'by changing neighbours'], ['byShape', 'by changing shape']]
-      .map(([column, label], tone) => ({ ...app.history.column(column), label, tone, dashed: tone === 2 })).reverse()),
+      .map(([name, label], tone) => ({ ...column(app, name), label, tone, dashed: tone === 2 })).reverse(), against(app)),
+  },
+  stress: {
+    label: 'Stress against strain',
+    needs: (app) => shearMode(app.scene) !== 'none' || app.shear.curve.x.length > 0,
+    make: () => new LineGraph('Shear stress against shear strain', { xLabel: 'shear strain γ', yLabel: 'shear stress', xName: 'strain', yName: 'shear stress', least: 1e-7 }),
+    fill: (graph, app) => {
+      const curves = app.shear.curves(), names = shortNames(curves.map((c) => c.name ?? ''));
+      graph.set(curves.map((c, i) => ({ ...c, name: curves.length > 1 && c.name ? names[i] : '' })));
+    },
+  },
+  moduli: {
+    label: 'G′ and G″ against frequency',
+    key: ['storage modulus G′', 'loss modulus G″'],
+    needs: (app) => shearMode(app.scene) === 'oscillating',
+    make: () => new LineGraph('Storage and loss modulus against the angular frequency of the shear', {
+      xLabel: 'angular frequency ω', yLabel: 'modulus', xName: 'frequency', yName: 'modulus', log: true, wait: 'Measure over many frequencies to fill this graph',
+    }),
+    fill: (graph, app) => graph.set(app.shear.spectrum()),
   },
   barrier: {
     label: 'Energy along the T1',

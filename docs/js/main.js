@@ -4,7 +4,7 @@ import { EXAMPLES } from '../examples/index.js';
 import { App } from './app.js';
 import { live } from './ui/controls.js';
 import { $, format, h } from './ui/dom.js';
-import { GRAPHS, graphKey } from './ui/graphs.js';
+import { GRAPHS, clock, graphKey } from './ui/graphs.js';
 import { icon } from './ui/icons.js';
 import { updateLegends } from './ui/legend.js';
 import { panels } from './ui/panels.js';
@@ -64,7 +64,7 @@ function polygonSize(points) {
 function statusBar(app) {
   const value = (read) => live(app, () => (app.frame ? read(app.frame.status, app.frame) : '—'));
   $('statusbar').append(...[
-    ['Time', (s) => s.time.toFixed(2)],
+    [live(app, () => (clock(app) === 'strain' ? 'Strain' : 'Time')), (s) => (clock(app) === 'strain' ? s.strain : s.time).toFixed(2)],
     ['Steps', (s) => String(s.steps)],
     ['Frames/s', () => (app.running && Number.isFinite(app.viewer.fps) ? app.viewer.fps.toFixed(0) : '—')],
     ['Cells', (s) => String(s.cells)],

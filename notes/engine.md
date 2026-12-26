@@ -114,6 +114,37 @@ The example uses seed 3 for this.
 
 `deformation(activeOnly)` gives the sums over time since `startMeasuring()`.
 
+## Shear
+
+A periodic box can be sheared (Lees–Edwards boundary conditions). With the strain γ it repeats itself along (Lx, 0) and (γ Ly, Ly). A strain of Lx/Ly gives the same box again, so `Box` keeps the strain and works with the smallest tilt. Distances are those to the nearest copy, also for a strongly tilted box.
+
+A step first shears the box and all vertices, x → x + δγ y. Then the vertices move by the forces as usual, and junctions flip. Friction with the surface is therefore friction with a surface that is sheared as well. Friction between and inside cells also resists the shear itself. Velocities, flow and displacements are relative to the shear.
+
+The shear stress is the mean of the cell stresses by area. Without friction between cells it is dE/dγ divided by the area of the box.
+
+| Mode | Strain | What is measured |
+|---|---|---|
+| `oscillating` | γ0 sin(2πt/T) | G′ and G″ of every full cycle, from the stress at 40 instants |
+| `steady` | grows at a constant rate | the stress |
+| `quasistatic` | grows in steps, with the tissue at rest after each | stress and energy of the states at rest |
+
+**Oscillating.** The time step is shortened so that a cycle has a multiple of 40 steps. `change` is the difference between the moduli of the last two cycles. If the strain is small, a honeycomb whose cells pull on their junctions is a standard linear solid. With area A, perimeter P, side ℓ and T = 2 k_P (P − P0):
+
+G′ → T P/(4A) at low and 3 T P/(8A) at high frequency, with the relaxation time ζℓ/(6T).
+
+Friction ζ_c between neighbours adds the viscosity (√3/2) ζ_c. With a time step of 0.02 the moduli agree with this to 2.5%, and the difference is proportional to the time step.
+
+**Quasi-static.** `run(n)` makes n iterations of the FIRE method towards the state at rest, and the clock is the strain. A state is at rest once the forces are below 1e-6 in units of stiffness times cell size. After 4000 iterations it goes on anyway and counts the state in `givenUp`. This happens in tissues that are nearly fluid. Two rules make it converge:
+
+- A junction flips at most twice in one strain step. Otherwise it could flip back and forth for ever where four cells meet in a point. After that the constraints hold it, and their force does not count.
+- Vertices at short junctions under tension are given a larger mass.
+
+There is no time in this mode, so cells cannot be removed, junctions cannot be driven, and self-propulsion is refused.
+
+With k_A = 0 and k_P = 1, the mean stress between strains of 2 and 4 was 0.47 at p0 = 3.6, 0.26 at 3.8, 0.13 at 3.9, 0.07 at 4.0 and below 0.01 at 4.1 (200 cells, steps of 0.01, two tissues each). It vanishes near p0 = 4.03, as Huang et al. found (Phys. Rev. Lett. 128, 178001).
+
+Strongly sheared tissue has short junctions under high tension, which need a small time step. With k_A = k_P = 1, p0 = 3.6 and a rate of 0.3, a time step of 0.02 was too long from a strain of 3 on, and 0.01 was short enough.
+
 ## Rules for the connectivity
 
 - **T1.** A junction shorter than `min_length` flips: it turns by 90° about its midpoint and gets `new_length`. There is no intermediate fourfold vertex. A flip is refused if an end lies on the outline, if an end does not have exactly three junctions, if a cell next to it would be left with fewer than three corners, or if the two cells that would meet already share a junction.
@@ -195,6 +226,17 @@ For active cells, flow and deformation:
 | `deformation(activeOnly)` | `total`, `rearranged` and `cells`, each as xx, xy, yy |
 
 `state()` gives everything another program needs to go on, in full precision: `r` and `fixed` per vertex; `kind` (0 cell, 1 wound, 2 outside), `type`, `A0`, `P0` and `direction` per face; `start` and `vertices` as in `connectivity()`, but with vertices counted without gaps; `myosin` per side.
+
+For shear:
+
+| Function | Effect |
+|---|---|
+| `setShear({ mode, amplitude, period, rate, step })` | `mode` is `none`, `oscillating`, `steady` or `quasistatic` |
+| `relax(most)` | Go to the nearest state at rest. Returns the number of iterations |
+| `shearLoop(last)` | Strain and stress in turn, for the last full cycle or the present one |
+| `measureShearAgain()` | Forget the moduli, because the tissue has changed |
+
+`status()` has `strain`, `tilt` and `shearRate`. Its `sheared` has the last strain and stress measured, `storage`, `loss`, `change` and the number of the cycle, and `iterations` and `givenUp` for states at rest.
 
 Changes by hand. Cells and junctions are given by the ids in `cellId` and `junctionId`, and `ids` is an array:
 

@@ -94,6 +94,7 @@ namespace webvm
       FH connect(HE a, HE b);
 
       // Geometry
+      void shear(double strain);
       void update_geometry();
       void update_geometry(FH fh);
       Vec edge_midpoint(EH eh);
@@ -779,6 +780,17 @@ namespace webvm
     d.area = 0.5*area2;
     const Vec offset = (std::fabs(area2) > 1e-12*perim*perim) ? (1.0/(3.0*area2))*moment : (1.0/fh->nsides)*mean;
     d.rc = _box.wrap(fh->he()->from()->r + offset);
+  }
+
+  //! Deform the tissue and its periodic box together, x -> x + gamma y, until the strain of the box has the given value.
+  /*! Call update_geometry() afterwards. This is AJM's transform(1, d gamma, 0, 1), but the box stays a rectangle. */
+  template<typename Property>
+  void Mesh<Property>::shear(double strain)
+  {
+    const double change = strain - _box.strain();
+    _box.set_strain(strain);
+    for (VH vh : vertices())
+      vh->r = _box.wrap(Vec(vh->r.x + change*vh->r.y, vh->r.y));
   }
 
   //! Measure everything. Needed after the vertices have moved.

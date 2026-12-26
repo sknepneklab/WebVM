@@ -43,6 +43,49 @@ function make(options) {
   engine.delete();
 }
 
+// Shear.
+{
+  const engine = make({ boundary: 'periodic', cells: 60, lattice: 'hexagonal' });
+  engine.setTarget(0, 1, 3.5);
+  engine.setForce('perimeter', 'k', 0, 0.3);
+  engine.setDynamics(0.02, 1, 0);
+  engine.setFlips(false, 0.03, 0.045);
+  assert.notEqual(engine.setShear({ mode: 'sideways' }), '');
+  assert.notEqual(engine.setShear({ mode: 'oscillating', amplitude: 0 }), '');
+  assert.equal(engine.setShear({ mode: 'oscillating', amplitude: 0.01, period: 4 }), '');
+  assert.equal(engine.run(1000), 1000);                       // five cycles of 200 steps
+  let { strain, sheared } = engine.status();
+  assert.equal(sheared.cycle, 5);
+  assert.ok(sheared.change < 1e-6);
+  assert.ok(Math.abs(strain) < 1e-12);
+  assert.equal(engine.shearLoop(true).length, 2 * 41);
+  assert.ok(sheared.storage > 0 && sheared.loss > 0);
+  // A honeycomb is a standard linear solid, see test_shear.cpp.
+  const { meanArea } = engine.status(), side = Math.sqrt((2 * meanArea) / (3 * Math.sqrt(3))), pull = 0.6 * (6 * side - 3.5);
+  const x = ((2 * Math.PI) / 4) * (side / (6 * pull)), low = (pull * 6 * side) / (4 * meanArea);
+  assert.ok(Math.abs(sheared.storage / (low * (1 + (0.5 * x * x) / (1 + x * x))) - 1) < 0.02);
+  assert.ok(Math.abs(sheared.loss / ((low * 0.5 * x) / (1 + x * x)) - 1) < 0.03);
+  engine.measureShearAgain();
+  assert.equal(engine.status().sheared.cycle, 0);
+
+  assert.equal(engine.setShear({ mode: 'steady', rate: 0.5 }), '');
+  assert.equal(engine.run(100), 100);
+  assert.ok(Math.abs(engine.status().strain - 1) < 1e-9);
+  const { tilt, lx, ly } = engine.status();
+  assert.ok(Math.abs(tilt - (ly - lx * Math.round(ly / lx))) < 1e-9);
+
+  assert.equal(engine.setShear({ mode: 'quasistatic', step: 0.01 }), '');
+  assert.ok(engine.relax(5000) > 0);
+  assert.ok(engine.run(2000) > 0);
+  ({ strain, sheared } = engine.status());
+  assert.ok(sheared.ready && strain > 1.01 && sheared.strain <= strain);
+  assert.equal(engine.checkMesh(), '');
+  engine.delete();
+  const open = make({ boundary: 'open', cells: 60 });
+  assert.notEqual(open.setShear({ mode: 'steady', rate: 0.5 }), '');
+  open.delete();
+}
+
 // Large enough to run out of a small stack.
 for (const cells of [1500, 5000]) {
   const engine = make({ boundary: 'periodic', cells, seed: 2 });

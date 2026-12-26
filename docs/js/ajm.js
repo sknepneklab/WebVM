@@ -7,7 +7,7 @@
 //
 // tools/test_ajm_export.py runs exported files in AJM and compares the result.
 
-import { usesMyosin } from './scene.js';
+import { shearMode, stepsPerCycle, usesMyosin } from './scene.js';
 
 const PASSIVE = 'passive', ACTIVE = 'active', OUTSIDE = 2;
 
@@ -35,9 +35,12 @@ export function ajmTissue(state, status) {
     })),
     faces,
   };
-  if (status.periodic) mesh.box = { periodic: true, lx: status.lx, ly: status.ly };
+  if (status.periodic) mesh.box = { periodic: true, ...(status.tilt ? { a: [status.lx, 0], b: [status.tilt, status.ly] } : { lx: status.lx, ly: status.ly }) };
   return { mesh, system: { time: status.time } };
 }
+
+/** The way the script shears the box: 'steady', 'oscillating' or 'none'. */
+const shearing = (scene) => (scene.wet.enabled || shearMode(scene) === 'quasistatic' ? 'none' : shearMode(scene));
 
 /** What AJM does differently from this page, or cannot do at all, for this tissue. */
 export function ajmRemarks(scene, state, status, { leaving = 0, growing = 0 } = {}) {
@@ -50,6 +53,10 @@ export function ajmRemarks(scene, state, status, { leaving = 0, growing = 0 } = 
   remarks.push('This page keeps vertices from crossing the sides of cells and wounds, and junctions that cannot flip from shrinking to nothing. AJM does not, so the two runs slowly drift apart.');
   if (leaving) remarks.push('Cells that are being removed stay in the tissue, with the preferred area they have now.');
   else if (growing) remarks.push('Cells that are growing or shrinking keep the preferred area they have now.');
+  if (shearMode(scene) === 'quasistatic')
+    remarks.push('The script does not shear the tissue. It lets it relax in the box as it is now, and time passes.');
+  else if (shearMode(scene) !== shearing(scene))
+    remarks.push('The script does not shear the tissue, because AJM cannot shear a tilted box with wet friction. The box stays as it is now.');
   if (scene.activity.v0 > 0)
     remarks.push('A cell with more sides pushes harder in AJM. Here all cells push equally hard. The two agree for cells with six neighbours.');
   if (scene.activity.v0 > 0 || (!scene.wet.enabled && scene.dynamics.noise > 0)) remarks.push('The random numbers are different.');
@@ -60,7 +67,7 @@ const python = (value) => (typeof value === 'boolean' ? (value ? 'True' : 'False
 
 /** The Python script. input is the name of the file with the tissue. */
 export function ajmScript(scene, state, status, input, remarks = []) {
-  const { mechanics, activity, myosin, dynamics, wet, flips } = scene;
+  const { mechanics, activity, myosin, dynamics, wet, shear, flips } = scene, sheared = shearing(scene);
   const held = state.fixed.some(Boolean), myosinUsed = usesMyosin(scene) && activity.zeta !== 0, active = activity.zeta !== 0;
   const edgeTension = status.wounds > 0 ? mechanics.woundTension : state.kind.includes(OUTSIDE) ? mechanics.outlineTension : 0;
   const push = activity.v0 * (wet.enabled ? 1 : dynamics.friction), feedback = myosinUsed && myosin.feedback;
@@ -87,7 +94,13 @@ export function ajmScript(scene, state, status, input, remarks = []) {
     feedback && ['SHELLS', Math.round(myosin.shells), 'neighbour shells over which the stress is averaged'],
     flips.enabled && ['SHORTEST', flips.minLength * status.cellSize, 'junctions shorter than this flip'],
     flips.enabled && ['AFTER_FLIP', Math.max(flips.newLength, 1.001 * flips.minLength) * status.cellSize, 'length of a junction after the flip'],
-    ['DT', dynamics.dt, 'time step'],
+    sheared === 'steady' && ['RATE', shear.rate, 'strain of the box per time'],
+    ...(sheared === 'oscillating' ? [
+      ['AMPLITUDE', shear.amplitude, 'largest strain of the box'],
+      ['CYCLE', stepsPerCycle(shear.period, dynamics.dt), 'steps in one cycle'],
+      ['PHASE', status.sheared.phase, 'part of the cycle that has passed at the start'],
+    ] : []),
+    ['DT', sheared === 'oscillating' ? shear.period / stepsPerCycle(shear.period, dynamics.dt) : dynamics.dt, 'time step'],
   ].filter(Boolean);
   const wide = Math.max(...values.map(([name, value]) => name.length + python(value).length)) + 3;
   const constants = values.map(([name, value, meaning]) => `${name} = ${python(value)}`.padEnd(wide) + `  # ${meaning}`);
@@ -159,6 +172,8 @@ export function ajmScript(scene, state, status, input, remarks = []) {
       `topology.set_string_params({"myosin_for_cell_type": "${ACTIVE}", "myosin_stress": "${full ? 'full' : 'mechanical'}"})`,
     ],
   );
+  const run = flips.enabled ? 'T1=True' : 'topological_change=False';
+  const strain = sheared === 'steady' ? 'RATE*DT' : 'strain(done + 1) - strain(done)';
   const indent = (all) => all.map((line) => (line ? `    ${line}` : line));
 
   return `${[
@@ -180,7 +195,7 @@ export function ajmScript(scene, state, status, input, remarks = []) {
     '"""',
     '',
     'import argparse',
-    'from pathlib import Path',
+    sheared === 'oscillating' ? 'from math import pi, sin\nfrom pathlib import Path' : 'from pathlib import Path',
     '',
     'from ajm import Dump, Force, Integrate, Simulation, System, Tissue, Topology',
     '',
@@ -193,6 +208,25 @@ export function ajmScript(scene, state, status, input, remarks = []) {
       '    except RuntimeError:',
       '        return',
       '    raise SystemExit("This script needs a newer AJM, one whose topology knows the option myosin_stress.")'] : []),
+    ...(sheared === 'oscillating' ? ['', '',
+      'def strain(step):',
+      '    """Strain of the box after so many steps, counted from the middle of the cycle."""',
+      '    return AMPLITUDE*sin(2*pi*(PHASE + step/CYCLE))'] : []),
+    ...(sheared !== 'none' ? ['', '',
+      'def shear(tissue, strain):',
+      '    """Shear the box and all vertices.',
+      '',
+      '    A box whose upper side has moved by its whole width is the same box again, and the least tilt is',
+      '    taken. AJM folds forces into the box like positions, and in a strongly tilted box they come out wrong.',
+      '    """',
+      '    tissue.transform(1.0, strain, 0.0, 1.0)',
+      '    width, tilt, _, height = tissue.get_vertex(0).r.box()',
+      '    widths = round(tilt/width)',
+      '    if widths != 0:',
+      '        places = [(vertex, vertex.r.x, vertex.r.y) for vertex in tissue.vertices()]',
+      '        tissue.transform(1.0, -widths*width/height, 0.0, 1.0)',
+      '        for vertex, x, y in places:',
+      '            vertex.r.x, vertex.r.y = x, y'] : []),
     '', '',
     'def main():',
     ...indent([
@@ -232,8 +266,12 @@ export function ajmScript(scene, state, status, input, remarks = []) {
       'done = 0',
       'while done < steps:',
       '    n = min(chunk, steps - done)',
-      flips.enabled ? '    simulation.run(n, T1=True)' : '    simulation.run(n, topological_change=False)',
-      '    done += n',
+      ...(sheared === 'none' ? [`    simulation.run(n, ${run})`, '    done += n'] : [
+        '    for _ in range(n):',
+        `        shear(tissue, ${strain})`,
+        `        simulation.run(1, ${run})`,
+        '        done += 1',
+      ]),
       '    write(done)',
     ]),
     '', '',

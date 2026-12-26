@@ -78,6 +78,45 @@ namespace webvm
       }
     }
 
+    //! What friction would push along x if the vertices only followed a shear of the box with rate one.
+    Eigen::VectorXd against_shear(const Box& box) const
+    {
+      Eigen::VectorXd out = Eigen::VectorXd::Zero(vertex.size());
+      std::vector<double> mean(cells()), pull(cells(), 0.0);
+      std::vector<Vec> middle(cells());
+      std::vector<double> y(corner.size());                         // of the corners, seen from the first one of the cell
+      for (int c = 0; c < cells(); c++)
+      {
+        Vec r, sum;
+        for (int k = start[c]; k < start[c + 1]; k++)
+        {
+          if (k > start[c])
+            r += box.min_image(vertex[corner[k]]->r - vertex[corner[k - 1]]->r);
+          y[k] = r.y;
+          sum += r;
+        }
+        sum = (1.0/sides_of(c))*sum;
+        mean[c] = sum.y;
+        middle[c] = vertex[corner[start[c]]]->r + sum;
+      }
+      for (const Pair& p : contacts)
+      {
+        const double f = p.friction*box.min_image(middle[p.a] - middle[p.b]).y;
+        pull[p.a] += f;
+        pull[p.b] -= f;
+      }
+      for (int c = 0; c < cells(); c++)
+        for (int k = start[c]; k < start[c + 1]; k++)
+          out[corner[k]] += (pull[c] + shape[c]*(y[k] - mean[c]))/sides_of(c);
+      for (const Pair& p : sides)
+      {
+        const double f = p.friction*box.min_image(vertex[p.a]->r - vertex[p.b]->r).y;
+        out[p.a] += f;
+        out[p.b] -= f;
+      }
+      return out;
+    }
+
     //! Lower half of a larger matrix that is much sparser than D.
     /*! Averages over cells make D rather full. Here the mean velocities V of the
      *  cells are unknowns of their own, next to those of the vertices, and
@@ -294,7 +333,7 @@ namespace webvm
         w.unknown[i] = w.unknowns++;
   }
 
-  std::string WetFriction::solve(Tissue& tissue, double surface, std::uint32_t version)
+  std::string WetFriction::solve(Tissue& tissue, double surface, std::uint32_t version, double shear_rate)
   {
     if (!_known || version != _version || surface != _surface)
     {
@@ -316,6 +355,8 @@ namespace webvm
     Velocities force(n, 2);
     for (int i = 0; i < n; i++)
       force.row(i) << w.vertex[i]->data().force.x, w.vertex[i]->data().force.y;
+    if (shear_rate != 0.0)
+      force.col(0) -= shear_rate*w.against_shear(tissue.box());
     if (!force.allFinite())
       return "The force on a vertex is not a finite number.";
     for (const auto& g : w.afloat)
@@ -441,7 +482,7 @@ namespace webvm
     return v.cwiseProduct(f).sum();
   }
 
-  void WetFriction::add_stress(Tissue& tissue) const
+  void WetFriction::add_stress(Tissue& tissue, double shear_rate) const
   {
     for (FH fh : tissue.faces())
       fh->data().viscous = SymTensor();
@@ -454,8 +495,10 @@ namespace webvm
       Vec r, v;
     };
     std::vector<Mean> mean;
-    auto moment = [](double friction, const Vec& q, const Vec& d)
+    //! From the difference d of two velocities, and the distance q between the two places
+    auto moment = [shear_rate](double friction, Vec d, const Vec& q)
     {
+      d.x += shear_rate*q.y;
       return SymTensor{friction*q.x*d.x, 0.5*friction*(q.x*d.y + q.y*d.x), friction*q.y*d.y};
     };
     std::vector<double> side;

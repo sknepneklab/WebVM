@@ -2,7 +2,7 @@
 
 import { EXAMPLES } from '../../examples/index.js';
 import { REFERENCES } from '../references.js';
-import { usesMyosin } from '../scene.js';
+import { shearMode, usesMyosin } from '../scene.js';
 import { CELL_QUANTITIES, JUNCTION_QUANTITIES, shownQuantity } from '../view/colour.js';
 import { TENSORS } from '../view/fields.js';
 import { controls, live, metrics } from './controls.js';
@@ -60,6 +60,7 @@ export function panels(app) {
         })),
         slider('mechanics', 'kA', `Area stiffness ${kA}`, { min: 0, max: 10, step: 0.05 }),
         slider('mechanics', 'kP', `Perimeter stiffness ${kP}`, { min: 0, max: 10, step: 0.05 })),
+      !open && shearSection(),
       section('Self-propulsion',
         slider('activity', 'v0', app.scene.wet.enabled ? `Push ${v0}` : `Speed ${v0}`, { min: 0, max: 1, step: 0.01, hint: `Every cell pushes itself along a direction of its own. ${app.scene.wet.enabled ? `The force is 2${v0}. How fast the cells get depends on the friction.` : 'If all of them push the same way, the tissue moves with this speed.'}` }),
         slider('activity', 'Dr', `Turning rate ${Dr}`, { min: 0, max: 3, step: 0.05, hint: `Directions turn at random. A cell forgets where it was heading after a time of about 1/${Dr}.` }),
@@ -83,6 +84,37 @@ export function panels(app) {
       !app.scene.wet.enabled && section('Noise',
         slider('dynamics', 'noise', 'Strength of the noise <i>T</i>', { min: 0, max: 0.05, step: 0.0005, hint: 'Shakes every vertex. A free vertex would diffuse with constant <i>T</i>/<i>ζ</i>.' })),
     );
+  }
+
+  function shearSection() {
+    const mode = shearMode(app.scene), status = (read) => () => (app.frame ? read(app.frame.status) : '');
+    return section('Shear',
+      select('shear', 'mode', 'Shear the box', [['none', 'Not at all'], ['oscillating', 'To and fro'], ['steady', 'At a steady rate'], ['quasistatic', 'Step by step, at rest in between']]),
+      mode === 'oscillating' && [
+        h('p', { class: 'equation', html: '<i>γ</i> = <i>γ</i><sub>0</sub> sin(2π<i>t</i>/<i>T</i>)' }),
+        slider('shear', 'amplitude', 'Amplitude <i>γ</i><sub>0</sub>', { min: 0.001, max: 0.5, step: 0.001, hint: 'The moduli only describe the tissue if this is small.' }),
+        slider('shear', 'period', 'Period <i>T</i>', { min: 0.5, max: 200, step: 0.5 }),
+        sweepButton(),
+      ],
+      mode === 'steady' && slider('shear', 'rate', 'Rate d<i>γ</i>/d<i>t</i>', { min: 0, max: 0.5, step: 0.005 }),
+      mode === 'quasistatic' && [
+        slider('shear', 'step', 'Strain in one step', { min: 0.001, max: 0.02, step: 0.001 }),
+        h('p', { class: 'help-text' }, 'After each step the tissue goes to the nearest state at rest. No time passes, so friction, noise and self-propulsion play no role. Steps per frame are steps on the way to rest.'),
+      ],
+      h('div', { class: 'model-status' }, live(app, status((s) => `Strain ${s.strain.toFixed(3)}${s.sheared.ready ? `, shear stress ${format(s.sheared.stress)}` : ''}.`))),
+      mode !== 'none' && h('p', { class: 'help-text' }, 'The box and all vertices are deformed together, and then the vertices move on their own. The copies of the tissue above and below slide past. To begin without strain, press Reset.'));
+  }
+
+  /** Starts or stops the measurement of G' and G'' over many frequencies. */
+  function sweepButton() {
+    const element = h('div', { class: 'action-row action-row--single' });
+    const draw = () => element.replaceChildren(app.shear.sweeping ? button('Stop measuring', () => {
+      app.shear.stopSweep();
+      app.pause();
+    }) : button('Measure over many frequencies', () => app.try(() => app.shear.sweep())));
+    draw();
+    app.on('sweep', draw);
+    return element;
   }
 
   function frictionSection() {
@@ -153,9 +185,10 @@ export function panels(app) {
           h('p', { class: 'help-text' }, `A bar lies along ${TENSORS[app.scene.view.tensors].about}. Its length is half the difference between this direction and the one across it.`),
           slider('view', 'square', 'Average over squares of', { min: 1, max: 10, step: 1, hint: 'In units of the cell size. At 1 every cell has its own bar.' }),
         ],
+        shearMode(app.scene) !== 'none' && checkbox('view', 'withShear', 'Add the shear of the box to flow and velocities'),
         slider('view', 'memory', 'Average over a time of', { min: 0.5, max: 50, step: 0.5, hint: 'For the flow, the rates, spreading and rotation.' })),
       section('Graph on the picture',
-        select('view', 'graph', 'Show', [['none', 'None'], ...Object.entries(GRAPHS).map(([key, g]) => [key, g.label])])),
+        select('view', 'graph', 'Show', [['none', 'None'], ...Object.entries(GRAPHS).filter(([key, g]) => !g.needs || g.needs(app) || key === app.scene.view.graph).map(([key, g]) => [key, g.label])])),
     );
   }
 
@@ -174,6 +207,26 @@ export function panels(app) {
       ['Folded cells', status((s) => String(s.folded))],
     ]), h('p', { class: 'help-text' }, 'A junction can flip back and forth while four cells almost meet in a point. Lasting T1s leave those out.')));
 
+    if (shearMode(app.scene) !== 'none' || app.frame?.status.strain) {
+      const mode = shearMode(app.scene), sheared = (read) => status((s) => (s.sheared.ready ? read(s.sheared) : '—'));
+      const flowing = (read) => () => {
+        const found = app.shear.yieldStress();
+        return found ? read(found) : '—';
+      };
+      panel.append(h('section', { class: 'panel-section' }, h('h2', {}, 'Shear'), metrics(app, [
+        ['Strain <i>γ</i>', sheared((s) => s.strain.toFixed(4))],
+        ['Shear stress', sheared((s) => s.stress)],
+        ...(mode === 'oscillating' ? [
+          ['Angular frequency <i>ω</i>', status((s) => (2 * Math.PI) / s.sheared.period)],
+          ['Storage modulus <i>G</i>′', sheared((s) => (s.cycle ? s.storage : '—'))],
+          ['Loss modulus <i>G</i>″', sheared((s) => (s.cycle ? s.loss : '—'))],
+          ['Change since the last cycle', sheared((s) => (s.cycle > 1 ? `${format(100 * s.change, 2)}%` : '—'))],
+        ] : mode === 'none' ? [] : [['Mean stress beyond <i>γ</i> = 2', flowing((f) => f.mean)]]),
+        ...(mode === 'quasistatic' ? [['Iterations to the last state', sheared((s) => String(s.iterations))], ['States not quite at rest', status((s) => String(s.sheared.givenUp))]] : []),
+      ]), mode === 'oscillating' && h('p', { class: 'help-text' }, 'The moduli are those of the last full cycle. They count once they no longer change from cycle to cycle.'),
+      mode === 'quasistatic' && h('p', { class: 'help-text' }, 'Very soft tissues can take too long to come to rest. The run then goes on with the next step.')));
+    }
+
     const bars = histogram(app);
     panel.append(h('section', { class: 'panel-section' },
       h('h2', {}, `Distribution: ${(shownQuantity(app.scene)?.label ?? 'nothing chosen').toLowerCase()}`),
@@ -184,8 +237,11 @@ export function panels(app) {
       if (key === 'barrier' && !app.t1.x.length && !app.t1.past.length) continue;
       if (key === 'wound' && !app.history.rows.some((row) => row.woundArea > 0)) continue;
       if (key === 'elongation' && app.scene.activity.zeta === 0) continue;
+      if (spec.needs && !spec.needs(app)) continue;
       const graph = spec.make();
       panel.append(h('section', { class: 'panel-section' }, h('h2', {}, spec.label), graph.element, graphKey(spec),
+        key === 'moduli' && h('p', { class: 'help-text' }, app.shear.theory() ? 'Points are measured, lines are the theory for a honeycomb. Grey points are from the settings before.' : 'Grey points are from the settings before.'),
+        key === 'moduli' && sweepButton(),
         key === 'msd' && h('div', { class: 'action-row action-row--single' }, button('Start measuring from now', () => app.measureAgain()))));
       app.shownGraphs.add({ element: graph.element, refresh: () => spec.fill(graph, app) });
     }
@@ -273,6 +329,9 @@ export function panels(app) {
       rich('p', 'Above, every vertex rubs against a surface that does not move. A flow then fades away close to where it is driven. In many tissues cells rub mostly against <b>each other</b>, and one that moves drags its neighbours along. The velocities <b>v</b> of all vertices are then coupled:'),
       rich('p', '<i>ζ</i> <b>v</b><sub><i>i</i></sub> + Σ<sub>pairs of cells</sub> <i>ζ</i><sub>c</sub> (<b>V</b> − <b>V</b>′) + Σ<sub>junctions</sub> <i>ζ</i><sub>s</sub> (<b>v</b><sub><i>i</i></sub> − <b>v</b><sub><i>j</i></sub>) + Σ<sub>cells</sub> <i>η</i> (<b>v</b><sub><i>i</i></sub> − <b>V</b>) = <b>F</b><sub><i>i</i></sub>', { class: 'equation' }),
       rich('p', 'The velocity <b>V</b> of a cell is the mean over its <i>n</i> vertices. The terms with <b>V</b> are shared by these vertices, each with the weight 1/<i>n</i>. The engine solves these equations in every step. Without a surface, the forces of this <b>wet</b> friction add up to zero, and flows can reach across the whole tissue. It also causes a stress in the cells, the viscous stress.'),
+      h('h3', {}, 'Shear'),
+      rich('p', 'A periodic tissue can be sheared: a point at height <i>y</i> moves by <i>γ</i><i>y</i> along <i>x</i>. The box then repeats itself along (<i>L<sub>x</sub></i>, 0) and (<i>γL<sub>y</sub></i>, <i>L<sub>y</sub></i>), so the copies above and below slide past. A cell that leaves at the top comes back at the bottom, further along. These are <b>Lees–Edwards</b> boundary conditions.'),
+      rich('p', 'In each time step all vertices are first moved along with the box. Then they respond to the forces. Friction with the surface is therefore friction with a surface that is sheared as well. The <b>shear stress</b> <i>σ</i> is the mean over all cells by area. Without friction between cells, it is the change of the energy with the strain, per area.'),
       h('h3', {}, 'Self-propulsion'),
       rich('p', `Cells can crawl over the surface they sit on. Each cell has a direction <b>n</b> and pushes itself along it with a force <i>f</i> <b>n</b>, shared equally by its vertices. A vertex feels the pushes of all cells around it.`),
       rich('p', `<i>f</i> = 2<i>ζ</i>${v0}, because a tissue has two vertices for every cell. With wet friction <i>f</i> = 2${v0}. The angle of <b>n</b> diffuses with the constant ${Dr}. The push does not come from an energy: it is work done by the cells.`),

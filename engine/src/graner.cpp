@@ -150,13 +150,14 @@ namespace webvm
   void Graner::skip(Tissue& tissue)
   {
     record(tissue, _before);
+    _strain_before = tissue.box().strain();
     _since = 0.0;
   }
 
   void Graner::step(Tissue& tissue, double dt)
   {
     _since += dt;
-    if (_since >= interval - 0.5*dt)
+    if (_since >= interval - 0.5*dt || std::fabs(tissue.box().strain() - _strain_before) > 0.999*strain)
       compare(tissue);
   }
 
@@ -219,6 +220,7 @@ namespace webvm
     add(_all, all, _since);
     add(_active, active, _since);
     std::swap(_before, now);
+    _strain_before = tissue.box().strain();
     _since = 0.0;
   }
 

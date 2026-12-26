@@ -4,13 +4,13 @@
 // back together around its centre, and a junction between two cells that end
 // up on opposite sides of the picture is drawn at both places.
 
-const nearest = (d, l) => (l > 0 ? d - l * Math.round(d / l) : d);
+import { Box } from '../box.js';
 
 export class Geometry {
   constructor() {
     this.tissue = -1;
     this.c = null;               // connectivity
-    this.box = [0, 0];
+    this.box = new Box();
     this.corners = new Float32Array(0);        // x, y for every entry of cellVertices
     this.segments = new Float32Array(0);       // x1, y1, x2, y2
     this.segmentJunction = new Int32Array(0);
@@ -31,25 +31,21 @@ export class Geometry {
     }
     this.positions = frame.positions;
     this.centres = frame.centres;
-    this.box = frame.status.periodic ? [frame.status.lx, frame.status.ly] : [0, 0];
+    this.box = new Box(frame.status);
     this.#placeCells();
     this.#placeJunctions();
     this.#triangulate();
   }
 
   #placeCells() {
-    const { cellStart, cellVertices } = this.c;
-    const [lx, ly] = this.box;
+    const { cellStart, cellVertices } = this.c, { box } = this;
     const r = this.positions;
     if (this.corners.length < 2 * cellVertices.length) this.corners = new Float32Array(3 * cellVertices.length);
     for (let k = 0; k < this.numCells; k++) {
-      const cx = this.centres[2 * k], cy = this.centres[2 * k + 1];
-      let x = 0, y = 0;
+      let x = this.centres[2 * k], y = this.centres[2 * k + 1];
       for (let i = cellStart[k]; i < cellStart[k + 1]; i++) {
         const v = cellVertices[i];
-        const fromX = i === cellStart[k] ? cx : x, fromY = i === cellStart[k] ? cy : y;
-        x = fromX + nearest(r[2 * v] - fromX, lx);
-        y = fromY + nearest(r[2 * v + 1] - fromY, ly);
+        [x, y] = box.near(r[2 * v], r[2 * v + 1], x, y);
         this.corners[2 * i] = x;
         this.corners[2 * i + 1] = y;
       }
@@ -57,8 +53,7 @@ export class Geometry {
   }
 
   #placeJunctions() {
-    const { junctionVertices, junctionCells } = this.c;
-    const [lx, ly] = this.box;
+    const { junctionVertices, junctionCells } = this.c, { box } = this;
     const r = this.positions, n = this.numJunctions;
     if (this.segmentJunction.length < 2 * n) {
       this.segments = new Float32Array(4 * 3 * n);
@@ -67,14 +62,12 @@ export class Geometry {
     let m = 0;
     for (let j = 0; j < n; j++) {
       const a = junctionVertices[2 * j], b = junctionVertices[2 * j + 1];
-      const dx = nearest(r[2 * b] - r[2 * a], lx), dy = nearest(r[2 * b + 1] - r[2 * a + 1], ly);
+      const [dx, dy] = box.fold(r[2 * b] - r[2 * a], r[2 * b + 1] - r[2 * a + 1]);
       let lastX = NaN, lastY = NaN;
       for (let side = 0; side < 2; side++) {
         const k = junctionCells[2 * j + side];
         if (k < 0) continue;
-        const mx = r[2 * a] + dx / 2, my = r[2 * a + 1] + dy / 2;
-        const x = this.centres[2 * k] + nearest(mx - this.centres[2 * k], lx);
-        const y = this.centres[2 * k + 1] + nearest(my - this.centres[2 * k + 1], ly);
+        const [x, y] = box.near(r[2 * a] + dx / 2, r[2 * a + 1] + dy / 2, this.centres[2 * k], this.centres[2 * k + 1]);
         if (Math.abs(x - lastX) + Math.abs(y - lastY) < 1e-3) continue;
         this.segments.set([x - dx / 2, y - dy / 2, x + dx / 2, y + dy / 2], 4 * m);
         this.segmentJunction[m++] = j;
@@ -136,10 +129,8 @@ export class Geometry {
 
   /** Place of the cell or wound under a point, or -1. */
   cellAt(x, y) {
-    const [lx, ly] = this.box;
     for (let k = 0; k < this.numCells; k++) {
-      const px = this.centres[2 * k] + nearest(x - this.centres[2 * k], lx);
-      const py = this.centres[2 * k + 1] + nearest(y - this.centres[2 * k + 1], ly);
+      const [px, py] = this.box.near(x, y, this.centres[2 * k], this.centres[2 * k + 1]);
       if (this.#contains(k, px, py)) return k;
     }
     return -1;
@@ -157,12 +148,12 @@ export class Geometry {
 
   /** Place of the junction closest to a point, if it is within reach, or -1. */
   junctionAt(x, y, reach) {
-    const [lx, ly] = this.box, s = this.segments;
+    const s = this.segments;
     let best = -1, closest = reach;
     for (let m = 0; m < this.numSegments; m++) {
       const dx = s[4 * m + 2] - s[4 * m], dy = s[4 * m + 3] - s[4 * m + 1];
       const mx = s[4 * m] + dx / 2, my = s[4 * m + 1] + dy / 2;
-      const px = nearest(x - mx, lx), py = nearest(y - my, ly);
+      const [px, py] = this.box.fold(x - mx, y - my);
       const l2 = dx * dx + dy * dy;
       const u = l2 > 0 ? Math.max(-0.5, Math.min(0.5, (px * dx + py * dy) / l2)) : 0;
       const d = Math.hypot(px - u * dx, py - u * dy);
@@ -191,7 +182,8 @@ export class Geometry {
 
   /** Places of the cells whose centres lie inside a closed curve, given as [x, y] pairs. */
   cellsInside(curve) {
-    const [lx, ly] = this.box, found = [];
+    const found = [], copies = [];
+    for (let j = -2; j <= 2; j++) for (let i = -3; i <= 3; i++) if (this.box.periodic || (!i && !j)) copies.push(this.box.shift(i, j));
     const inside = (x, y) => {
       let odd = false;
       for (let i = 0, j = curve.length - 1; i < curve.length; j = i++) {
@@ -200,11 +192,10 @@ export class Geometry {
       }
       return odd;
     };
-    const shifts = (l) => (l > 0 ? [-2 * l, -l, 0, l, 2 * l] : [0]);
     for (let k = 0; k < this.numCells; k++) {
       if (this.c.cellKind[k] !== 0) continue;
       const x = this.centres[2 * k], y = this.centres[2 * k + 1];
-      if (shifts(lx).some((sx) => shifts(ly).some((sy) => inside(x + sx, y + sy)))) found.push(k);
+      if (copies.some(([sx, sy]) => inside(x + sx, y + sy))) found.push(k);
     }
     return found;
   }
@@ -258,8 +249,8 @@ export class Geometry {
 
   /** Smallest rectangle around the tissue: the box if it is periodic. */
   bounds() {
-    const [lx, ly] = this.box;
-    if (lx > 0) return [-lx / 2, -ly / 2, lx / 2, ly / 2];
+    const { periodic, lx, ly } = this.box;
+    if (periodic) return [-lx / 2, -ly / 2, lx / 2, ly / 2];
     const b = [Infinity, Infinity, -Infinity, -Infinity];
     const n = this.c.cellVertices.length;
     for (let i = 0; i < n; i++) {

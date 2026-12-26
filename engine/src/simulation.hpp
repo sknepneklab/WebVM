@@ -16,7 +16,9 @@
 #include "integrator_brownian.hpp"
 #include "myosin.hpp"
 #include "region.hpp"
+#include "relaxer.hpp"
 #include "rng.hpp"
+#include "shear.hpp"
 #include "tissue.hpp"
 #include "topology.hpp"
 #include "wet_friction.hpp"
@@ -60,9 +62,35 @@ namespace webvm
       //! Shortest junction before it flips and its length after the flip, in units of the mean cell size.
       void set_t1_lengths(double min_length, double new_length);
 
+      //! Shear a periodic tissue from now on, or stop doing so; see shear.hpp. The strain stays when it stops.
+      void set_shear(const Shear::Settings& settings);
+      const Shear& shear() const { return _shear; }
+      void measure_shear_again() { _shear.measure_again(); }
+
+      //! What is known about the shear at the last moment that counts. In quasi-static shear that is the last state at rest.
+      struct Sheared
+      {
+        double strain = 0.0;
+        double rate = 0.0;                  //!< In quasi-static shear 1, because the strain is the clock
+        SymTensor stress;                   //!< Mean over the cells by area, with that of wet friction
+        double energy = 0.0;
+        int iterations = 0;                 //!< Quasi-static: how many it took
+        long given_up = 0;                  //!< Quasi-static: number of states that were not quite at rest
+      };
+      Sheared sheared();
+
       //! Make up to n time steps. Returns the number made; if it is less than n, message() says why.
+      /*! In quasi-static shear these are n iterations towards rest, and the clock shows the strain instead of time. */
       int run(int n);
       const std::string& message() const { return _message; }
+
+      //! Let the tissue come to rest at once, without letting time pass. False if it has not quite got there after so many iterations.
+      /*! Only the forces between the cells count, not friction or noise. Junctions flip on the way if they get short. */
+      bool relax(int most);
+      Relaxer& relaxer() { return _relaxer; }
+
+      //! Mean stress of the cells by area. Call refresh() first if anything has changed.
+      SymTensor mean_stress();
 
       //! Bring forces, tensions and stresses up to date with the positions.
       void refresh();
@@ -89,7 +117,7 @@ namespace webvm
       //! Push a junction through a T1 at the given speed, in cell sizes per unit time. It happens while the simulation runs.
       bool drive_junction(int edge, double speed);
 
-      double time() const { return _time; }
+      double time() const { return _time; }                //!< In quasi-static shear the clock goes with the strain
       long steps() const { return _steps; }
       double cell_size() const { return _cell_size; }     //!< Square root of the mean cell area at the start
       double mean_area();                                 //!< Mean cell area now
@@ -123,8 +151,20 @@ namespace webvm
         double A0 = 1.0, p0 = 3.7;
       };
 
+      //! The centres of all faces at some moment, by id.
+      struct Centres
+      {
+        std::vector<Vec> r;
+        double strain = 0.0;
+      };
+
       void start(std::uint32_t seed);
-      void measure_velocities(const std::vector<Vec>& before, double time);
+      Centres centres();
+      void measure_velocities(const Centres& before, double time);
+      void flip_and_close(bool driven);
+      int run_quasistatic(int n);
+      void begin_relaxing();
+      void relax_once();
       bool has_myosin() const;
       const Target& target(int type) const;
       void set_preferred(FH cell);
@@ -144,6 +184,11 @@ namespace webvm
       Myosin _myosin;
       Flow _flow;
       Graner _graner;
+      Shear _shear;
+      Relaxer _relaxer;
+      Sheared _rest;                     //!< The last state at rest in quasi-static shear
+      Centres _rest_centres;
+      bool _relaxing = false;            //!< Is it on the way from one state at rest to the next?
       std::vector<Target> _targets;      //!< By cell type
       int _most_type = 0;                //!< Highest cell type in use
       double _time = 0.0;

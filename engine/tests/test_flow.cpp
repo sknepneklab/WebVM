@@ -161,7 +161,7 @@ TEST("the flow on a grid stops at the edge of the tissue")
     }
   make(sim, true, 500, 1);
   Snapshot::flow_grid(sim, 2.0, 1.0, grid);
-  CHECK_CLOSE(grid.nx*grid.dx, sim.tissue().box().a().x, 1e-9);
+  CHECK_CLOSE(grid.nx*grid.dx, sim.tissue().box().lx(), 1e-9);
   for (float v : grid.v)
     CHECK(!std::isnan(v));
 }

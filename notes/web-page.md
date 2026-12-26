@@ -10,12 +10,13 @@ The engine runs in a Web Worker, so the page stays responsive however large the 
 |---|---|
 | `app.js` | The state of the page: scene, selection, tool, history. Everything else talks to this |
 | `worker.js`, `engine-client.js`, `analysis.js` | The engine's side, the page's side of the messages, and the displacement of cells and elongation of a region |
+| `box.js` | The periodic box, which may be tilted |
 | `scene.js` | All settings, their defaults and limits. Exported files have this format too |
 | `ajm.js` | The tissue as a JSON file for AJM and the Python script to run it |
 | `view/` | Drawing: WebGL for cells and junctions, a second canvas on top for marks and tools. `fields.js` draws the flow and the bars |
 | `tools/` | The tools in the toolbar |
 | `ui/` | Panels, legends, graphs, icons |
-| `experiments/` | The driven T1 |
+| `experiments/` | The driven T1, and the curves and moduli of sheared tissue |
 | `main.js` | Puts the page together: top bar, toolbar, cards, keys |
 
 ## GitHub Pages
@@ -45,6 +46,12 @@ The card of the selection has the same actions for all selected cells. It also m
 
 Removing, growing and flipping take time, so they need a running simulation. The other changes happen at once.
 
+## Shear
+
+The Tissue tab has the controls, and `experiments/shear.js` the records. A curve of stress against strain ends when the tissue or its settings change, and the last three stay in the graph. *Measure over many frequencies* goes through 13 frequencies from fast to slow. It moves on once the moduli change by less than 0.05% from one cycle to the next. The lines in the graph are the theory for a honeycomb and are shown only where it holds.
+
+In step-by-step shear there is no time. The status bar and the graphs then show the strain in its place.
+
 ## Going on with AJM
 
 The Export tab saves the tissue as it is now as a JSON file, and a Python script. The script reads the file and sets up the same model in AJM: forces, friction, myosin and T1s, converted to AJM's units. The tissue includes cell types, fixed vertices, the preferred area and perimeter of every cell, its direction, and the myosin of every side. With both files in one folder:
@@ -54,6 +61,8 @@ PYTHONPATH=<AJM>/build python3 vertex-model-streak-ajm-run-t0.0.py --time 100 --
 ```
 
 The results are VTP files for ParaView and JSON files, which AJM and AJMAnalysis read. AJM prints warnings that `use_cell_type` overrides what was read from the file. This is intended: the stiffnesses come from the script, and the rest is not affected.
+
+A sheared tissue goes on being sheared, except with wet friction and in step-by-step shear. The script then says so.
 
 The page and the script list what AJM does differently for the tissue at hand. [How WebVM differs from AJM](ajm-differences.md) has the details and the checks. A script with viscous stress in the feedback stops if AJM is too old to know the option `myosin_stress`.
 

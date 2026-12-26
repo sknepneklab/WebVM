@@ -12,6 +12,11 @@ import { Fields } from './fields.js';
 const TRAIL_LENGTH = 90;           // frames
 const COPY_FADE = 0.62;            // how far periodic copies fade into the background
 
+/** Add the shear of the box to velocities that are relative to it. */
+function withShear(velocities, centres, rate) {
+  return velocities.map((v, i) => (i % 2 ? v : v + rate * centres[i + 1]));
+}
+
 export class Viewer {
   constructor(stage, app) {
     this.stage = stage;
@@ -79,7 +84,7 @@ export class Viewer {
   }
 
   #fitTo(bounds) {
-    const margin = this.geometry.box[0] > 0 ? 0.05 : this.app.scene.mechanics.holdOutline ? 0.04 : 0.12;      // a free tissue can spread
+    const margin = this.geometry.box.periodic ? 0.05 : this.app.scene.mechanics.holdOutline ? 0.04 : 0.12;      // a free tissue can spread
     this.camera.fit(bounds, margin, this.covered ?? 0);
   }
 
@@ -159,13 +164,16 @@ export class Viewer {
 
   /** Where the tissue is drawn: once, or for a periodic tissue as often as it takes to fill the window. */
   #copies() {
-    const [lx, ly] = this.geometry.box;
-    const copies = [];
-    if (lx > 0 && this.app.scene.view.copies) {
+    const { box } = this.geometry, { lx, ly, tilt } = box, copies = [];
+    if (box.periodic && this.app.scene.view.copies) {
       const [x0, y1] = this.camera.toWorld(0, 0), [x1, y0] = this.camera.toWorld(this.camera.width, this.camera.height);
       const from = (v, l) => Math.max(-3, Math.floor((v - l) / l + 0.5)), to = (v, l) => Math.min(3, Math.ceil((v + l) / l - 0.5));
-      for (let i = from(x0, lx); i <= to(x1, lx); i++)
-        for (let j = from(y0, ly); j <= to(y1, ly); j++) if (i || j) copies.push({ x: i * lx, y: j * ly, fade: COPY_FADE });
+      for (let j = from(y0, ly); j <= to(y1, ly); j++)
+        for (let i = from(x0 - j * tilt, lx); i <= to(x1 - j * tilt, lx); i++)
+          if (i || j) {
+            const [x, y] = box.shift(i, j);
+            copies.push({ x, y, fade: COPY_FADE });
+          }
     }
     copies.push({ x: 0, y: 0, fade: 0 });
     return copies;
@@ -218,7 +226,7 @@ export class Viewer {
       this.painter.draw({ geometry, background: this.theme.background });
       return;
     }
-    if (camera.following && this.fresh && geometry.box[0] === 0) this.#follow();
+    if (camera.following && this.fresh && !geometry.box.periodic) this.#follow();
     this.copies = this.#copies();
     this.#colours();
     this.painter.draw({
@@ -226,7 +234,7 @@ export class Viewer {
       junctionColours: this.junctionColours, junctionWidths: this.junctionWidths, copies: this.copies,
     });
     const { view } = this.app.scene;
-    if (view.box && geometry.box[0] > 0) this.#drawBox();
+    if (view.box && geometry.box.periodic) this.#drawBox();
     if (view.region) this.#drawRegion();
     if (view.trails) this.#drawTrails();
     if (view.centres) this.#drawCentres();
@@ -244,13 +252,18 @@ export class Viewer {
   }
 
   #drawBox() {
-    const [lx, ly] = this.geometry.box, { ink, camera } = this;
-    const [x, y] = camera.toScreen(-lx / 2, ly / 2);
+    const { box } = this.geometry, { lx, ly } = box, { ink, camera } = this;
+    const outline = (shiftX, shiftY) => ink.strokeRect(...camera.toScreen(shiftX - lx / 2, shiftY + ly / 2), lx * camera.scale, ly * camera.scale);
     ink.save();
-    ink.strokeStyle = this.theme.ink(0.55);
     ink.lineWidth = 1.25;
     ink.setLineDash([7, 5]);
-    ink.strokeRect(x, y, lx * camera.scale, ly * camera.scale);
+    // Under shear the copies above and below slide past, so they get an outline too.
+    if (this.app.scene.view.copies && box.strain !== 0) {
+      ink.strokeStyle = this.theme.ink(0.3);
+      for (const j of [-1, 1]) for (const i of [-1, 0, 1]) outline(...box.shift(i, j));
+    }
+    ink.strokeStyle = this.theme.ink(0.55);
+    outline(0, 0);
     ink.restore();
   }
 
@@ -278,7 +291,7 @@ export class Viewer {
   }
 
   #drawTrails() {
-    const { ink, camera } = this, [lx, ly] = this.geometry.box;
+    const { ink, camera, geometry: { box } } = this;
     ink.save();
     ink.lineWidth = 1.6;
     ink.lineJoin = 'round';
@@ -290,7 +303,7 @@ export class Viewer {
         const n = trail.length / 2, last = n - 1 - band * step, first = Math.max(0, last - step);
         for (let i = first; i < last; i++) {
           const x = trail[2 * i], y = trail[2 * i + 1], x2 = trail[2 * i + 2], y2 = trail[2 * i + 3];
-          if ((lx > 0 && Math.abs(x2 - x) > lx / 2) || (ly > 0 && Math.abs(y2 - y) > ly / 2)) continue;
+          if (box.jumps(x, y, x2, y2)) continue;
           ink.moveTo(...camera.toScreen(x, y));
           ink.lineTo(...camera.toScreen(x2, y2));
         }
@@ -316,7 +329,7 @@ export class Viewer {
   /** The direction in which each cell pushes itself, or its velocity. */
   #drawArrows() {
     const { ink, camera, frame } = this, { cellKind, cellLeaving } = this.geometry.c, { centres } = this.geometry;
-    const v = frame.cellVectors, velocity = frame.arrows === 'velocity', size = camera.scale * frame.status.cellSize;
+    const velocity = frame.arrows === 'velocity', v = velocity && this.fields.rate ? withShear(frame.cellVectors, centres, this.fields.rate) : frame.cellVectors, size = camera.scale * frame.status.cellSize;
     if (v.length !== 2 * this.geometry.numCells || size < 5) return;
     // Velocities are drawn relative to that of a free push, so that one can see when cells are stuck.
     // Without a push the fastest cells set the scale.

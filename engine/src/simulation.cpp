@@ -11,6 +11,7 @@ namespace webvm
   {
     constexpr double max_move = 0.2;      // furthest a vertex may move in one step, in cell sizes
     constexpr int check_every = 50;       // steps between looks at the outline
+    constexpr double most_shear = 0.05;   // strain in one step
   }
 
   Simulation::Simulation() : _forces{_tissue}, _topology{_tissue}
@@ -42,6 +43,8 @@ namespace webvm
     _targets.clear();
     _topology.reset();
     _wet.reset();
+    _shear.reset();
+    _relaxing = false;
     // Directions have random numbers of their own, so that they do not change the noise of a passive run.
     RNG directions(seed ^ 0x9e3779b9u);
     for (FH fh : _tissue.faces())
@@ -166,46 +169,71 @@ namespace webvm
       _message = "The time step must be positive, the noise must not be negative, and there must be friction.";
       return 0;
     }
+    if (_shear.quasistatic())
+      return run_quasistatic(n);
     // Velocities of cells are averages over the last few steps. In a single step a very short junction can flutter.
     const int start = std::max(0, n - 10);
-    std::vector<Vec> before;
-    const bool myosin = has_myosin();
+    Centres before;
+    const double began = _time;
+    double since = _time;
+    const bool myosin = has_myosin(), viscous = _wet.enabled;
     int done = 0;
+    auto measure_shear = [&]
+    {
+      if (viscous)
+      {
+        // The stored velocities are those of the last step. The stress of friction has to belong to this moment.
+        _forces.compute();
+        _wet.solve(_tissue, _integrator.friction, _topology.version(), _shear.rate());
+      }
+      _forces.compute_stress();
+      _wet.add_stress(_tissue, _shear.rate());
+      _shear.take_stress(mean_stress().xy);
+    };
+    if (_shear.wants_stress())
+      measure_shear();
     while (done < n)
     {
       if (done == start)
-        for (FH fh : _tissue.faces())
-        {
-          before.resize(fh.idx() + 1);
-          before[fh.idx()] = fh->data().rc;
-        }
+      {
+        before = centres();
+        since = _time;
+      }
+      const double dt = _shear.time_step(_integrator.dt), old_strain = _tissue.box().strain();
+      const double strain = _shear.advance(old_strain, dt), change = strain - old_strain;
+      if (std::fabs(change) > most_shear)
+      {
+        _message = "The tissue is sheared too fast for this time step.";
+        break;
+      }
+      if (_shear.moving())                          // first the shear, then the vertices move from there
+      {
+        _tissue.shear(strain);
+        _tissue.update_geometry();
+      }
       _forces.compute();
-      _message = _integrator.step(_tissue, _wet, _topology.version(), _driver, _growth, _constraints, _rng, max_move*_cell_size);
+      _message = _integrator.step(_tissue, _wet, _topology.version(), _driver, _growth, _constraints, _rng, max_move*_cell_size, dt, change/dt);
       if (!_message.empty())
         break;
       _tissue.update_geometry();
-      _forces.advance(_integrator.dt, _rng);
+      _forces.advance(dt, _rng);
       if (myosin)
       {
         _forces.compute_stress();
-        if (_wet.enabled && _myosin.viscous)
-          _wet.add_stress(_tissue);
+        if (viscous && _myosin.viscous)
+          _wet.add_stress(_tissue, _shear.rate());
         if (_myosin.feedback)
-          _myosin.step(_tissue, _integrator.dt, _topology.version());
+          _myosin.step(_tissue, dt, _topology.version());
       }
-      _growth.step(_tissue, _integrator.dt);
-      const bool driven = _driver.step(_tissue, _topology, _integrator.dt);
-      if (_topology.step() || driven)
-      {
-        _constraints.reset();
-        if (_myosin.unfilled(_tissue))
-          _myosin.fill(_tissue);              // from the stress before the flip, as in AJM
-      }
-      _flow.step(_tissue, _integrator.dt);
-      _graner.step(_tissue, _integrator.dt);
-      _time += _integrator.dt;
+      _growth.step(_tissue, dt);
+      flip_and_close(_driver.step(_tissue, _topology, dt));
+      _flow.step(_tissue, dt);
+      _graner.step(_tissue, dt);
+      _time += dt;
       _steps++;
       done++;
+      if (_shear.wants_stress())
+        measure_shear();
       if (done % check_every == 0 || done == n)
       {
         if (outline_crossed())
@@ -215,16 +243,184 @@ namespace webvm
         }
       }
     }
-    if (done > start)
-      measure_velocities(before, (done - start)*_integrator.dt);
+    if (done > start && _time > began)
+      measure_velocities(before, _time - since);
     return done;
   }
 
-  void Simulation::measure_velocities(const std::vector<Vec>& before, double time)
+  //! Flip short junctions and close wounds. New junctions get myosin from the stress before the flip, as in AJM.
+  void Simulation::flip_and_close(bool driven)
+  {
+    if (_topology.step() || driven)
+    {
+      _constraints.reset();
+      if (_myosin.unfilled(_tissue))
+        _myosin.fill(_tissue);
+    }
+  }
+
+  Simulation::Centres Simulation::centres()
+  {
+    Centres c;
+    c.strain = _tissue.box().strain();
+    for (FH fh : _tissue.faces())
+    {
+      c.r.resize(fh.idx() + 1);
+      c.r[fh.idx()] = fh->data().rc;
+    }
+    return c;
+  }
+
+  //! Velocities relative to the shear of the box
+  void Simulation::measure_velocities(const Centres& before, double time)
   {
     for (FH fh : _tissue.faces())
       if (fh->is_cell())
-        fh->data().vel = (1.0/time)*_tissue.box().min_image(fh->data().rc - before[fh.idx()]);
+        fh->data().vel = fh.idx() < static_cast<int>(before.r.size()) ? (1.0/time)*displacement(_tissue.box(), before.r[fh.idx()], before.strain, fh->data().rc) : Vec();
+  }
+
+  // -------------------------------------------------------- states at rest
+
+  void Simulation::set_shear(const Shear::Settings& settings)
+  {
+    if (settings.mode != Shear::Mode::Off && !_tissue.box().periodic())
+      throw std::invalid_argument("Only a periodic tissue can be sheared.");
+    if (settings.mode == Shear::Mode::Quasistatic && !(settings.step <= most_shear))
+      throw std::invalid_argument("The steps of the strain are too large.");
+    const bool was = _shear.quasistatic();
+    _shear.set(settings, _tissue.box().strain());
+    if (was && !_shear.quasistatic())
+      _topology.limit_flips(0);
+    if (_shear.quasistatic() && !was)
+    {
+      _rest = Sheared();
+      _relaxing = false;
+    }
+  }
+
+  //! The scales follow from the energy: k_P has the dimension of a stiffness, and so has k_A times an area.
+  void Simulation::begin_relaxing()
+  {
+    double kA = 0.0, kP = 0.0;
+    for (int type = 0; type <= _most_type; type++)
+    {
+      kA = std::max(kA, _forces.get("area").get("k", type));
+      kP = std::max(kP, _forces.get("perimeter").get("k", type));
+    }
+    const double area = _cell_size*_cell_size, stiffness = std::max(1e-12, kP + kA*area);
+    _relaxer.start(_tissue, stiffness, _cell_size);
+    _topology.limit_flips(2);                       // there, and back if that was not better
+  }
+
+  void Simulation::relax_once()
+  {
+    _relaxer.step(_tissue, _constraints, 0.1*_cell_size);
+    _tissue.update_geometry();
+    if (_myosin.unfilled(_tissue))
+      _forces.compute_stress();
+    flip_and_close(false);
+  }
+
+  bool Simulation::relax(int most)
+  {
+    const int usual = _relaxer.most;
+    _relaxer.most = most;
+    begin_relaxing();
+    _forces.compute();
+    while (!_relaxer.done(_tissue, _constraints))
+    {
+      relax_once();
+      _forces.compute();
+    }
+    _relaxer.most = usual;
+    _topology.limit_flips(0);
+    for (VH vh : _tissue.vertices())
+      vh->data().vel = Vec();
+    _relaxing = false;
+    _flow.skip(_tissue);
+    _graner.skip(_tissue);
+    refresh();
+    return _relaxer.at_rest();
+  }
+
+  int Simulation::run_quasistatic(int n)
+  {
+    for (int type = 0; type <= _most_type; type++)
+      if (_forces.get("propulsion").get("f", type) != 0.0)
+      {
+        _message = "Cells that push themselves never come to rest. Shear the tissue at a steady rate instead.";
+        return 0;
+      }
+    int done = 0;
+    while (done < n)
+    {
+      if (!_relaxing)
+      {
+        begin_relaxing();
+        _relaxing = true;
+      }
+      _forces.compute();
+      if (!_relaxer.done(_tissue, _constraints))
+      {
+        relax_once();
+        _steps++;
+        done++;
+        continue;
+      }
+      // At rest. Take down how things are, and go on to the next strain.
+      _forces.compute_stress();
+      for (FH fh : _tissue.faces())
+        fh->data().viscous = SymTensor();
+      const double strain = _tissue.box().strain(), step = _rest.rate > 0.0 ? strain - _rest.strain : 0.0;
+      _rest.strain = strain;
+      _rest.rate = 1.0;
+      _rest.stress = mean_stress();
+      _rest.energy = _forces.energy();
+      _rest.iterations = _relaxer.iterations();
+      _rest.given_up += !_relaxer.at_rest();
+      if (step > 0.0)
+      {
+        measure_velocities(_rest_centres, step);
+        _flow.step(_tissue, step);
+        _graner.step(_tissue, step);
+        _growth.step(_tissue, step);
+        _time += step;
+      }
+      _rest_centres = centres();
+      _tissue.shear(strain + _shear.settings().step);
+      _tissue.update_geometry();
+      _relaxing = false;
+      _steps++;
+      done++;
+    }
+    return done;
+  }
+
+  SymTensor Simulation::mean_stress()
+  {
+    SymTensor sum;
+    double area = 0.0;
+    for (FH fh : _tissue.faces())
+      if (fh->is_cell())
+      {
+        const auto& d = fh->data();
+        sum += d.area*d.stress;
+        sum += d.area*d.viscous;
+        area += d.area;
+      }
+    return area > 0.0 ? (1.0/area)*sum : SymTensor();
+  }
+
+  Simulation::Sheared Simulation::sheared()
+  {
+    if (_shear.quasistatic() && _rest.rate > 0.0)
+      return _rest;
+    Sheared now;
+    now.strain = _tissue.box().strain();
+    now.rate = _shear.rate();
+    now.stress = mean_stress();
+    now.energy = _forces.energy();
+    return now;
   }
 
   //! Look for an outline that runs through itself. The constraints prevent it, unless a vertex moves too fast.
@@ -246,7 +442,7 @@ namespace webvm
     }
     _forces.compute();
     _forces.compute_stress();
-    _wet.add_stress(_tissue);
+    _wet.add_stress(_tissue, _shear.rate());
   }
 
   //! What has to follow every change made by hand.
@@ -262,6 +458,7 @@ namespace webvm
       }
       _constraints.reset();
       _wet.reset();
+      _relaxing = false;
       refresh();
       _flow.skip(_tissue);
       _graner.skip(_tissue);
@@ -284,6 +481,11 @@ namespace webvm
   bool Simulation::remove_cells(const std::vector<int>& cells)
   {
     _message.clear();
+    if (_shear.quasistatic())
+    {
+      _message = "A cell needs time to leave, and no time passes in quasi-static shear.";
+      return false;
+    }
     return changed(_topology.remove_cells(cells, _message));
   }
 
@@ -401,6 +603,11 @@ namespace webvm
   bool Simulation::drive_junction(int edge, double speed)
   {
     _message.clear();
+    if (_shear.quasistatic())
+    {
+      _message = "Pushing a junction takes time, and no time passes in quasi-static shear.";
+      return false;
+    }
     return _driver.start(_tissue, edge, speed*_cell_size, _message);
   }
 

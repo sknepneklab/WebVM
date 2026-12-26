@@ -222,7 +222,7 @@ TEST("noise makes free vertices diffuse with D = T/zeta")
   for (int k = 0; k < 40; k++)
   {
     sim.forces().compute();
-    CHECK(sim.integrator().step(sim.tissue(), sim.wet(), sim.topology().version(), sim.driver(), sim.growth(), sim.constraints(), sim.rng(), 1.0).empty());
+    CHECK(sim.integrator().step(sim.tissue(), sim.wet(), sim.topology().version(), sim.driver(), sim.growth(), sim.constraints(), sim.rng(), 1.0, sim.integrator().dt).empty());
   }
   double msd = 0.0;
   std::size_t k = 0;

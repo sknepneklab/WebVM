@@ -33,9 +33,13 @@ def run(case, folder, ajm):
         return name, None, "the number of vertices differs"
     worst = 0.0
     for v, w in zip(a["vertices"], b["vertices"]):
-        d = [p - q for p, q in zip(v["r"], w["r"])]
-        d = [x - box*round(x/box) if box else x for x, box in zip(d, case["box"])]
-        worst = max(worst, math.hypot(*d))
+        x, y = (p - q for p, q in zip(v["r"], w["r"]))
+        if case["box"]:                                  # the copy above is shifted by the tilt
+            lx, ly, tilt = case["box"]
+            row = round(y/ly)
+            x, y = x - row*tilt, y - row*ly
+            x -= lx*round(x/lx)
+        worst = max(worst, math.hypot(x, y))
     myosin = 0.0
     for f, g in zip(a["faces"], b["faces"]):
         if not g["outer"] and g["type"] == "active" and len(f["myo"]) == len(g["myo"]):

@@ -11,5 +11,10 @@ export const REFERENCES = {
   rozbicki2015: ['Rozbicki, Chuai, Karjalainen, Song, Sang, Martin, Knölker, MacDonald & Weijer, “Myosin-II-mediated cell shape changes and cell intercalation contribute to primitive streak formation”, Nat. Cell Biol. 17, 397 (2015)', '10.1038/ncb3138'],
   serra2023: ['Serra, Serrano Nájera, Chuai, Plum, Santhosh, Spandan, Weijer & Mahadevan, “A mechanochemical model recapitulates distinct vertebrate gastrulation modes”, Sci. Adv. 9, eadh8152 (2023)', '10.1126/sciadv.adh8152'],
   graner2008: ['Graner, Dollet, Raufaste & Marmottant, “Discrete rearranging disordered patterns, part I: Robust statistical tools in two or three dimensions”, Eur. Phys. J. E 25, 349 (2008)', '10.1140/epje/i2007-10298-8'],
+  tong2022: ['Tong, Singh, Sknepnek & Košmrlj, “Linear viscoelastic properties of the vertex model for epithelial tissues”, PLoS Comput. Biol. 18, e1010135 (2022)', '10.1371/journal.pcbi.1010135'],
+  tong2023: ['Tong, Sknepnek & Košmrlj, “Linear viscoelastic response of the vertex model with internal and external dissipation: Normal modes analysis”, Phys. Rev. Research 5, 013143 (2023)', '10.1103/PhysRevResearch.5.013143'],
+  huang2022: ['Huang, Cochran, Fielding, Marchetti & Bi, “Shear-driven solidification and nonlinear elasticity in epithelial tissues”, Phys. Rev. Lett. 128, 178001 (2022)', '10.1103/PhysRevLett.128.178001'],
+  nguyen2025: ['Nguyen, Huang & Bi, “Origin of yield stress and mechanical plasticity in model biological tissues”, Nat. Commun. 16 (2025)', '10.1038/s41467-025-58526-7'],
+  hertaeg2024: ['Hertaeg, Fielding & Bi, “Discontinuous shear thickening in biological tissue rheology”, Phys. Rev. X 14, 011027 (2024)', '10.1103/PhysRevX.14.011027'],
   alt2017: ['Alt, Ganguly & Salbreux, “Vertex models: from cell mechanics to tissue morphogenesis”, Phil. Trans. R. Soc. B 372, 20150520 (2017)', '10.1098/rstb.2015.0520'],
 };

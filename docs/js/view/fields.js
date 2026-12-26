@@ -4,6 +4,8 @@
 // extreme few. They follow slowly, so that the picture does not flicker. The
 // legend says what the longest arrow or bar stands for.
 
+import { Box } from '../box.js';
+
 const TRACERS = { least: 300, most: 1500, perCell: 1, trail: 14, speed: 3.5 };       // speed: cell sizes per second for the fastest
 
 /** The value that is drawn at full length. */
@@ -33,16 +35,19 @@ class Flow {
     this.tracers = [];
   }
 
-  update(grid, box) {
+  /** The velocities are relative to the shear of the box. rate is what to add of it. */
+  update(grid, box, rate) {
     this.grid = grid;
     this.box = box;
-    const { v } = grid;
+    this.rate = rate;
+    const { v, nx, ny, y0, dy } = grid;
     this.inside = 0;
     const speeds = new Float32Array(v.length / 2);
-    for (let i = 0; i < speeds.length; i++) {
-      speeds[i] = Math.hypot(v[2 * i], v[2 * i + 1]);
-      if (Number.isFinite(speeds[i])) this.inside++;
-    }
+    for (let j = 0, i = 0; j < ny; j++)
+      for (let column = 0; column < nx; column++, i++) {
+        speeds[i] = Math.hypot(v[2 * i] + rate * (y0 + j * dy), v[2 * i + 1]);
+        if (Number.isFinite(speeds[i])) this.inside++;
+      }
     this.unit.follow(speeds);
   }
 
@@ -50,16 +55,19 @@ class Flow {
 
   /** Velocity at a point, or null outside the tissue. */
   at(x, y) {
-    const { nx, ny, x0, y0, dx, dy, v } = this.grid, periodic = this.box[0] > 0;
-    const u = (x - x0) / dx, w = (y - y0) / dy, i = Math.floor(u), j = Math.floor(w), f = u - i, g = w - j;
-    let vx = 0, vy = 0;
-    for (const [a, b, weight] of [[i, j, (1 - f) * (1 - g)], [i + 1, j, f * (1 - g)], [i, j + 1, (1 - f) * g], [i + 1, j + 1, f * g]]) {
-      const p = periodic ? ((a % nx) + nx) % nx : a, q = periodic ? ((b % ny) + ny) % ny : b;
-      if (p < 0 || q < 0 || p >= nx || q >= ny) return null;
-      const k = 2 * (q * nx + p);
-      if (Number.isNaN(v[k])) return null;
-      vx += weight * v[k];
-      vy += weight * v[k + 1];
+    const { nx, ny, x0, y0, dx, dy, v } = this.grid, { periodic, tilt } = this.box, w = (y - y0) / dy, j = Math.floor(w), g = w - j;
+    let vx = this.rate * y, vy = 0;
+    for (const [b, share] of [[j, 1 - g], [j + 1, g]]) {
+      const row = periodic ? Math.floor(b / ny) : 0, q = b - row * ny;              // copies in other rows are shifted by the shear
+      const u = (x - row * tilt - x0) / dx, i = Math.floor(u), f = u - i;
+      for (const [a, part] of [[i, 1 - f], [i + 1, f]]) {
+        const p = periodic ? ((a % nx) + nx) % nx : a;
+        if (p < 0 || q < 0 || p >= nx || q >= ny) return null;
+        const k = 2 * (q * nx + p);
+        if (Number.isNaN(v[k])) return null;
+        vx += share * part * v[k];
+        vy += share * part * v[k + 1];
+      }
     }
     return [vx, vy];
   }
@@ -81,14 +89,11 @@ class Flow {
   }
 
   #move(tracer, seconds, cellSize) {
-    const { path } = tracer, [lx, ly] = this.box, x = path.at(-2), y = path.at(-1), v = this.at(x, y);
+    const { path } = tracer, x = path.at(-2), y = path.at(-1), v = this.at(x, y);
     if (!v) return false;
     const step = (TRACERS.speed * cellSize * seconds) / this.unit.value, fast = Math.hypot(v[0], v[1]) / this.unit.value;
     const cap = fast > 1.5 ? 1.5 / fast : 1;
-    let nextX = x + v[0] * step * cap, nextY = y + v[1] * step * cap;
-    if (lx > 0) nextX -= lx * Math.round(nextX / lx);
-    if (ly > 0) nextY -= ly * Math.round(nextY / ly);
-    path.push(nextX, nextY);
+    path.push(...this.box.fold(x + v[0] * step * cap, y + v[1] * step * cap));
     if (path.length > 2 * TRACERS.trail) path.splice(0, 2);
     return true;
   }
@@ -115,7 +120,7 @@ class Flow {
   }
 
   drawTracers(ink, camera, theme) {
-    const [lx, ly] = this.box, bands = 3, per = Math.ceil(TRACERS.trail / bands), least = 3 / camera.scale;
+    const bands = 3, per = Math.ceil(TRACERS.trail / bands), least = 3 / camera.scale;
     const moving = this.tracers.filter(({ path }) => Math.hypot(path.at(-2) - path[0], path.at(-1) - path[1]) > least);      // the others would be dots
     ink.lineCap = ink.lineJoin = 'round';
     for (const [width, colour] of [[3.4, (a) => theme.paper(0.5 * a)], [1.5, theme.ink]])
@@ -125,7 +130,7 @@ class Flow {
           const n = path.length / 2, last = n - 1 - band * per, first = Math.max(0, last - per);
           for (let i = first; i < last; i++) {
             const x = path[2 * i], y = path[2 * i + 1], x2 = path[2 * i + 2], y2 = path[2 * i + 3];
-            if ((lx > 0 && Math.abs(x2 - x) > lx / 2) || (ly > 0 && Math.abs(y2 - y) > ly / 2)) continue;
+            if (this.box.jumps(x, y, x2, y2)) continue;
             if (i === first) ink.moveTo(...camera.toScreen(x, y));
             ink.lineTo(...camera.toScreen(x2, y2));
           }
@@ -144,7 +149,7 @@ class Flow {
     ink.beginPath();
     for (let j = Math.floor(((ny - 1) % every) / 2); j < ny; j += every)
       for (let i = Math.floor(((nx - 1) % every) / 2); i < nx; i += every) {
-        const vx = v[2 * (j * nx + i)], vy = v[2 * (j * nx + i) + 1], strength = Math.min(1.4, Math.hypot(vx, vy) / this.unit.value), long = 1.15 * room * strength;
+        const vx = v[2 * (j * nx + i)] + this.rate * (y0 + j * dy), vy = v[2 * (j * nx + i) + 1], strength = Math.min(1.4, Math.hypot(vx, vy) / this.unit.value), long = 1.15 * room * strength;
         if (!(long > 2.5)) continue;                          // also leaves out NaN, that is places outside the tissue
         const [x, y] = camera.toScreen(x0 + i * dx, y0 + j * dy);
         arrow(ink, x, y, Math.atan2(-vy, vx), long, Math.min(0.3 * room, 0.45 * long));
@@ -229,8 +234,9 @@ export class Fields {
 
   /** Take over what has come with a frame. */
   update(frame, view) {
-    const { cellSize, periodic, lx, ly } = frame.status;
-    if (frame.flow) this.flow.update(frame.flow, periodic ? [lx, ly] : [0, 0]);
+    const { cellSize, shearRate } = frame.status;
+    this.rate = view.withShear ? shearRate : 0;
+    if (frame.flow) this.flow.update(frame.flow, new Box(frame.status), this.rate);
     this.hasFlow = !!frame.flow;
     if (frame.flow && view.flow === 'tracers') {
       const now = performance.now(), seconds = Math.min(0.08, (now - (this.last ?? now)) / 1000);

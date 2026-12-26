@@ -45,6 +45,7 @@ namespace webvm
     struct EdgeProperty
     {
       double tension = 0.0;   //!< Total tension, positive if the junction pulls its ends together
+    int flips = 0;          //!< How often it has flipped since Topology::limit_flips()
       std::uint32_t lost_a = 0, lost_b = 0;   //!< The two cells (uid) that lost contact in its last flip
     };
 

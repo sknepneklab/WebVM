@@ -36,7 +36,7 @@ const streak = {
 };
 const wet = { enabled: true, contact: 1, side: 0.2, shape: 1.5 };
 
-// before: steps the page makes before the export; steps: how far to compare; exact: false if random numbers or rules differ
+// before: steps the page makes before the export; later: settings that change at the export; steps: how far to compare; exact: false if random numbers or rules differ
 const cases = {
   passive: { scene: { tissue: { cells: 150 }, mechanics: { p0: 3.9 } }, before: 100, steps: 1500 },
   streak: { scene: streak, before: 200, steps: 1500 },
@@ -47,6 +47,14 @@ const cases = {
   'wet-streak': { scene: { ...streak, wet }, before: 200, steps: 1000 },
   'wet-streak-both': { scene: { ...streak, activity: { ...streak.activity, axis: 'both' }, wet: { ...wet, inMyosin: false, surface: 0.3 } }, before: 200, steps: 500 },
   'wet-passive': { scene: { tissue: { cells: 150 }, mechanics: { p0: 3.9 }, wet }, before: 50, steps: 500 },
+  shear: { scene: { tissue: { cells: 150 }, mechanics: { p0: 3.6 }, shear: { mode: 'steady', rate: 0.3 }, dynamics: { dt: 0.01 } }, before: 300, steps: 2000 },
+  'shear-to-and-fro': { scene: { tissue: { cells: 150 }, mechanics: { p0: 3.6 }, shear: { mode: 'oscillating', amplitude: 0.4, period: 5 }, dynamics: { dt: 0.01 } }, before: 157, steps: 1000 },
+  // The box is tilted and stays so.
+  'wet-tilted': {
+    scene: { tissue: { cells: 150 }, mechanics: { p0: 3.7 }, wet, shear: { mode: 'steady', rate: 0.3 } }, before: 100, later: { shear: { mode: 'none' } }, steps: 300,
+  },
+  'wet-shear': { scene: { tissue: { cells: 100 }, wet, shear: { mode: 'steady', rate: 0.3 } }, before: 20, steps: 50, exact: false },
+  'at-rest': { scene: { tissue: { cells: 100 }, shear: { mode: 'quasistatic', step: 0.01 } }, before: 2000, steps: 50, exact: false },
   crawling: { scene: { tissue: { cells: 100, lattice: 'hexagonal' }, activity: { v0: 0.2, Dr: 0 }, flips: { enabled: false } }, before: 0, steps: 200 },
   'wet-crawling': { scene: { tissue: { cells: 100, lattice: 'hexagonal' }, activity: { v0: 0.2, Dr: 0 }, flips: { enabled: false }, wet }, before: 0, steps: 200 },
   free: { scene: { tissue: { ...disc, cells: 150 }, mechanics: { outlineTension: 0.4 }, flips: { enabled: false } }, before: 10, steps: 20 },
@@ -63,19 +71,23 @@ const cases = {
 };
 
 const list = [], only = process.env.ONLY?.split(',');
-for (const [name, { scene: given, before, steps: wanted, change, exact = true }] of Object.entries(cases)) {
+for (const [name, { scene: given, before, later, steps: wanted, change, exact = true }] of Object.entries(cases)) {
   if (only && !only.includes(name)) continue;
   const steps = Math.min(wanted, most);
-  const scene = readScene({ format: 'vertex-model-scene', version: 1, ...given });
+  let scene = readScene({ format: 'vertex-model-scene', version: 1, ...given });
   await send('create', { options: tissueOptions(scene.tissue), scene, constraints: false });
   if (change) await change((await send('table')).id);
   if (before) await send('step', { steps: before });
+  if (later) {
+    scene = readScene({ format: 'vertex-model-scene', version: 1, ...given, ...later });
+    await send('settings', scene);
+  }
   const { state, status, changing } = await send('state'), remarks = ajmRemarks(scene, state, status, changing);
   writeFileSync(join(folder, `${name}.json`), JSON.stringify(ajmTissue(state, status)));
   writeFileSync(join(folder, `${name}.py`), ajmScript(scene, state, status, `${name}.json`, remarks));
   await send('step', { steps });
   const end = await send('state');
   writeFileSync(join(folder, `${name}_expected.json`), JSON.stringify(ajmTissue(end.state, end.status)));
-  list.push({ name, exact, time: steps * scene.dynamics.dt, flips: end.status.flips - status.flips, box: status.periodic ? [status.lx, status.ly] : [0, 0], remarks });
+  list.push({ name, exact, time: exact ? end.status.time - status.time : steps * scene.dynamics.dt, flips: end.status.flips - status.flips, box: status.periodic ? [status.lx, status.ly, end.status.tilt] : null, remarks });
 }
 writeFileSync(join(folder, 'cases.json'), JSON.stringify(list));

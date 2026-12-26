@@ -9,9 +9,11 @@
 
 import crawling from './crawling.js';
 import free from './free.js';
+import rheology from './rheology.js';
 import rigidity from './rigidity.js';
 import streak from './streak.js';
 import t1 from './t1.js';
 import wound from './wound.js';
+import yielding from './yielding.js';
 
-export const EXAMPLES = [free, rigidity, crawling, t1, wound, streak];
+export const EXAMPLES = [free, rigidity, crawling, t1, rheology, yielding, wound, streak];

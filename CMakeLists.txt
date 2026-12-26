@@ -38,6 +38,8 @@ add_library(webvm STATIC
   engine/src/integrator_brownian.cpp
   engine/src/myosin.cpp
   engine/src/region.cpp
+  engine/src/relaxer.cpp
+  engine/src/shear.cpp
   engine/src/simulation.cpp
   engine/src/snapshot.cpp
   engine/src/topology.cpp
@@ -65,6 +67,7 @@ add_executable(webvm_tests
   engine/tests/test_mechanics.cpp
   engine/tests/test_nematic.cpp
   engine/tests/test_robustness.cpp
+  engine/tests/test_shear.cpp
   engine/tests/test_topology.cpp
   engine/tests/test_wet.cpp)
 target_link_libraries(webvm_tests webvm)

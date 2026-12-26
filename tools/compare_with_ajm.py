@@ -165,9 +165,11 @@ def compare(ajm, export_case, kind, cells, seed, flips, steps, folder):
 
     def distance(a, b):
         d = [a.x - b[0], a.y - b[1]]
-        for i in (0, 1):
-            if case["box"][i] > 0:
-                d[i] -= case["box"][i] * round(d[i] / case["box"][i])
+        if case["box"][0] > 0:
+            row = round(d[1] / case["box"][1])
+            d[1] -= row * case["box"][1]
+            d[0] -= row * case["box"][1] * case.get("strain", 0.0)
+            d[0] -= case["box"][0] * round(d[0] / case["box"][0])
         return math.hypot(*d)
 
     force.compute()
@@ -208,7 +210,14 @@ def compare(ajm, export_case, kind, cells, seed, flips, steps, folder):
     topology.set_params({"min_edge_len": case["min_length"], "new_edge_len": case["new_length"]})
     simulation = ajm.Simulation(system, integrate, force, topology)
     simulation.print_freq = 0
-    if flips:
+    if "rate" in case and wet:
+        integrate.set_affine_vel("rel_velocity_wet", case["rate"])
+        simulation.run(1, topological_change=False)
+    elif "rate" in case:
+        for _ in range(steps):
+            tissue.transform(1.0, case["rate"] * case["dt"], 0.0, 1.0)
+            simulation.run(1, topological_change=bool(flips), T1=bool(flips))
+    elif flips:
         simulation.run(steps, topological_change=True, T1=True)
     else:
         simulation.run(steps, topological_change=False)
@@ -227,7 +236,7 @@ def compare(ajm, export_case, kind, cells, seed, flips, steps, folder):
         result["viscous stress (relative)"] = max(
             abs(a - b) / size for i, (xx, xy, yx, yy) in full.items()
             for a, b in zip((xx, 0.5 * (xy + yx), yy), case["faces_end"][i]["viscous"]))
-    if flips or active:
+    if (flips and "rate" not in case) or active:
         result.update(compare_links(case, folder))
     result["flips"] = case["t1"]
     return result
@@ -240,7 +249,8 @@ CASES = [
     ("honeycomb", 100, 1, 0, 200), ("open", 100, 1, 0, 60), ("open", 300, 1, 0, 40),
     ("streak", 300, 1, 0, 5), ("streak", 500, 2, 1, 1000), ("streak-shape", 300, 3, 1, 1000),
     ("streak-both", 300, 4, 1, 1000), ("wet-periodic", 200, 5, 1, 1000), ("wet-open", 200, 6, 0, 50),
-    ("wet-streak", 300, 7, 1, 1000), ("wet-streak-both", 500, 8, 1, 1000)]
+    ("wet-streak", 300, 7, 1, 1000), ("wet-streak-both", 500, 8, 1, 1000),
+    ("shear", 100, 9, 0, 40), ("shear", 200, 10, 1, 1000), ("wet-shear", 200, 11, 0, 1)]
 
 
 def one_case(number):

@@ -16,11 +16,13 @@ WebVM's engine started from AJM's core. The half-edge mesh, the direct T1, the a
 | Myosin in the same runs | 8e-14 |
 | Positions with wet friction that differs between cell types: periodic, open, and active with a held outline, up to 102 flips | 1.4e-12 |
 | Viscous stress of the cells in the same runs, relative | 2e-12 |
+| Positions in a box sheared at a constant rate, 1000 steps up to a strain of 3, 341 flips | 1.9e-12 |
+| Positions and viscous stress (relative) after one step of shear with wet friction | 5e-15 |
 | Strain, rates of deformation, rotation and rearrangement, compared with AJMAnalysis | 2e-14 |
 
 Not compared with AJM: runs of open tissues with flips, because the rules at the outline differ, and wounds. The forces around wounds are checked against the energy instead. Cell stresses are checked against the energy too.
 
-`tools/test_ajm_export.py` checks the export of the page. It uses the page's own code to set up thirteen tissues, exports them in the middle of a run and lets AJM go on with the exported script. Again without WebVM's constraints, twelve of them agreed to 7e-12 or better in all positions, after 20 to 1500 steps with up to 329 flips. Among them are holes, divided and resized cells, a free edge with tension, self-propulsion on a honeycomb, dry and wet friction, and the streak of 2000 cells. The thirteenth has noise and is only run.
+`tools/test_ajm_export.py` checks the export of the page. It uses the page's own code to set up 18 tissues, exports them in the middle of a run and lets AJM go on with the exported script. Again without WebVM's constraints, 15 of them agreed to 7e-12 or better in all positions, after 20 to 2000 steps with up to 520 flips. Among them are holes, divided and resized cells, a free edge with tension, self-propulsion on a honeycomb, dry and wet friction, steady and oscillating shear, a tilted box, and the streak of 2000 cells. The other three are only run: one has noise, and two are sheared on the page but not by the script.
 
 - AJM visits junctions in the order of the exported file. If a flip makes a junction next to it short enough to flip too, AJM can flip it in the same step and WebVM in the next one. From then on the runs differ in details.
 - With its constraints, the page itself soon differs from AJM near very short junctions and at free edges.
@@ -31,7 +33,7 @@ Not compared with AJM: runs of open tissues with flips, because the rules at the
 
 | In AJM | In WebVM |
 |---|---|
-| Every vector is folded back into the periodic box, forces included. A force larger than half the box length comes out wrong (tested: 546 became 22). Typical forces are far smaller | Only positions and distances between points know about the box |
+| Every vector is folded back into the periodic box, forces included. A force larger than half the box length comes out wrong (tested: 546 became 22). Typical forces are far smaller, but in a strongly sheared box they are large enough. At a strain of 2.28 AJM moved two vertices by 4 times the shortest junction length in one step (tested). The exported script avoids this by keeping the tilt below half the width of the box | Only positions and distances between points know about the box |
 | A junction with one end on the outline can flip, and vertices then carried a wrong boundary flag (tested). AJM corrects the flags since 24 December 2026 (commit 4310c16) | No flips at the outline. Whether something is on the outline is read off the connectivity, never stored |
 | A cell whose signed area becomes negative is marked as outside and loses its forces | A face is a cell, a wound or the outside, and only a change of connectivity can alter that |
 | A flip does not check whether the two cells that meet already share a junction | Such flips are refused |
@@ -46,6 +48,7 @@ Not compared with AJM: runs of open tissues with flips, because the rules at the
 - Wounds as faces of their own, which can lose sides by flips and close.
 - The two [constraints](engine.md#constraints) that keep boundaries from crossing themselves. Without them, between 2 and 7 of 12 random open tissues had a crossed outline within a short run, depending on the parameters. They change a run slightly even in ordinary conditions: in one comparison half of the vertices stayed within 3e-4 of the run without them, while the largest difference was 0.1 cell sizes.
 - Building tissues inside the engine.
+- [Shear](engine.md#shear) in small steps with the tissue at rest in between, moduli measured during a run, and wet friction in a box that is already tilted while it is sheared.
 - The limit on how far forces may move a vertex in one step. A run stops with a message instead of blowing up.
 - Cells that grow or shrink over time, new cells at the outline, and [driven junctions](engine.md#growth-and-driven-junctions).
 

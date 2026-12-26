@@ -21,6 +21,12 @@
 // is kept in place), D says nothing about how the tissue moves as a whole. The
 // mean velocity of its vertices is then zero, and a net force has no effect.
 //
+// If the periodic box is sheared at the rate g, the vertices move with g y e_x
+// on top of v. Friction with the surface does not see this, because the surface
+// deforms with the box. The other three see it: to every difference of two
+// velocities comes g times the distance along y. The shear then also pushes on
+// the vertices, unless they form a regular lattice. As in AJM.
+//
 // This is solved with conjugate gradients, and the preconditioner is a sparse
 // factorisation of D that is almost exact. D depends on who touches whom but not
 // on positions, so the factors can be kept until the connectivity changes. A T1
@@ -56,7 +62,7 @@ namespace webvm
 
       //! Find the velocities that belong to the forces stored on the vertices, and store them there.
       /*! The version tells whether the connectivity has changed. Returns the reason if there is no solution. */
-      std::string solve(Tissue& tissue, double surface, std::uint32_t version);
+      std::string solve(Tissue& tissue, double surface, std::uint32_t version, double shear_rate = 0.0);
 
       //! Call after vertices have been fixed or let go.
       void reset() { _known = false; }
@@ -67,9 +73,9 @@ namespace webvm
        *  each of its two cells. Friction with the surface does not count. As in
        *  AJM's "rayleigh", but only the symmetric part, which is all that the myosin feels.
        */
-      void add_stress(Tissue& tissue) const;
+      void add_stress(Tissue& tissue, double shear_rate = 0.0) const;
 
-      //! Power lost to friction at the present velocities.
+      //! Power lost to friction at the present velocities, without what a shear of the box adds.
       double power(Tissue& tissue, double surface);
 
       // How the solver is doing

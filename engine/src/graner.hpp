@@ -56,6 +56,7 @@ namespace webvm
     public:
 
       double interval = 1.0;         //!< Time between the two states that are compared
+      double strain = 0.02;          //!< If the box has been sheared by this much, they are compared earlier
       double memory = 5.0;           //!< Time over which the rates of single cells are averaged; 0 for the last interval only
 
       //! What has happened to a group of cells since the start.
@@ -115,7 +116,7 @@ namespace webvm
       State _before;
       std::vector<LinkSums> _sums;                //!< By face id
       std::vector<std::uint32_t> _sums_uid;
-      double _since = 0.0, _cell_area = 1.0;
+      double _since = 0.0, _strain_before = 0.0, _cell_area = 1.0;
       bool _ready = false;
       History _all, _active;
   };

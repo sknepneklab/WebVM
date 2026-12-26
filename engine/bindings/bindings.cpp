@@ -189,6 +189,47 @@ namespace
         });
       }
 
+      //! Options: mode ("none", "oscillating", "steady" or "quasistatic"), amplitude and period, rate, step; see shear.hpp.
+      /*! What is left out stays as it is. In quasi-static shear run() counts iterations, and the time is the strain. */
+      std::string set_shear(val options)
+      {
+        return guarded([&]
+        {
+          Shear::Settings s = _sim.shear().settings();
+          s.amplitude = number(options, "amplitude", s.amplitude);
+          s.period = number(options, "period", s.period);
+          s.rate = number(options, "rate", s.rate);
+          s.step = number(options, "step", s.step);
+          if (!options["mode"].isUndefined())
+          {
+            const std::string mode = options["mode"].as<std::string>();
+            if (mode == "none")
+              s.mode = Shear::Mode::Off;
+            else if (mode == "oscillating")
+              s.mode = Shear::Mode::Oscillating;
+            else
+              s.mode = pick(mode, "steady", Shear::Mode::Steady, "quasistatic", Shear::Mode::Quasistatic);
+          }
+          _sim.set_shear(s);
+        });
+      }
+
+      //! Call if the tissue has other properties from now on, so that no cycle mixes the two.
+      void measure_shear_again() { _sim.measure_shear_again(); }
+
+      //! Oscillating shear: strain and stress in turn, over the last full cycle (or the present one so far).
+      val shear_loop(bool last) const { return view(last ? _sim.shear().last_loop() : _sim.shear().loop()); }
+
+      //! Bring the tissue to rest at once, without letting time pass. False if it is not quite there after so many iterations.
+      bool relax(int most)
+      {
+        if (!_ready)
+          return true;
+        const bool done = _sim.relax(most);
+        update();
+        return done;
+      }
+
       //! Lengths in units of the mean cell size.
       std::string set_flips(bool enabled, double min_length, double new_length)
       {
@@ -438,8 +479,29 @@ namespace
         o.set("cellSize", _sim.cell_size());
         o.set("energy", _sim.forces().energy());
         o.set("periodic", box.periodic());
-        o.set("lx", box.a().x);
-        o.set("ly", box.b().y);
+        o.set("lx", box.lx());
+        o.set("ly", box.ly());
+        o.set("strain", box.strain());
+        o.set("tilt", box.tilt());                  // shift of the copy above the box
+        o.set("shearRate", _sim.flow().shear_rate());                  // averaged like the flow, which is relative to the shear
+        const auto now = _sim.sheared();
+        val sheared = val::object();
+        const Shear& shear = _sim.shear();
+        sheared.set("ready", !shear.quasistatic() || now.rate > 0.0);  // false until the first state at rest
+        sheared.set("strain", now.strain);
+        sheared.set("stress", now.stress.xy);
+        sheared.set("energy", now.energy);
+        sheared.set("iterations", now.iterations);
+        sheared.set("givenUp", static_cast<double>(now.given_up));
+        const auto& cycle = shear.cycle();
+        sheared.set("middle", shear.middle());
+        sheared.set("phase", shear.phase());
+        sheared.set("period", shear.settings().period);
+        sheared.set("cycle", cycle.number);                            // full cycles measured with these settings
+        sheared.set("storage", cycle.storage);
+        sheared.set("loss", cycle.loss);
+        sheared.set("change", cycle.change);
+        o.set("sheared", sheared);
         o.set("flips", e.t1);
         o.set("lastingFlips", _sim.topology().lasting_flips());
         o.set("cellsAblated", e.cells_ablated);
@@ -507,6 +569,10 @@ EMSCRIPTEN_BINDINGS(webvm)
     .function("setForce", &Engine::set_force)
     .function("setDynamics", &Engine::set_dynamics)
     .function("setWet", &Engine::set_wet)
+    .function("setShear", &Engine::set_shear)
+    .function("measureShearAgain", &Engine::measure_shear_again)
+    .function("shearLoop", &Engine::shear_loop)
+    .function("relax", &Engine::relax)
     .function("setFlips", &Engine::set_flips)
     .function("setConstraints", &Engine::set_constraints)
     .function("setExtrusion", &Engine::set_extrusion)

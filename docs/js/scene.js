@@ -22,11 +22,14 @@ export function defaultScene() {
     dynamics: { dt: 0.02, friction: 1, noise: 0, stepsPerFrame: 10 },
     // Friction between and inside cells. If it is on, dynamics.friction and dynamics.noise have no effect.
     wet: { enabled: false, contact: 1, side: 0, shape: 1, surface: 0, inMyosin: true },
+    // Only a periodic tissue can be sheared. gamma = amplitude sin(2 pi t/period), or rate t, or one step after the other
+    // with the tissue at rest in between.
+    shear: { mode: 'none', amplitude: 0.01, period: 20, rate: 0.02, step: 0.005 },
     flips: { enabled: true, minLength: 0.03, newLength: 0.045 },
     growth: { daughtersGrow: true, rate: 0.1, step: 1.3 },
     view: {
       cells: 'shape', junctions: 'plain', map: 'viridis', lineWidth: 1, copies: true, box: true, trails: false,
-      centres: false, arrows: 'direction', region: true, flow: 'none', tensors: 'none', square: 3, memory: 5, graph: 'none',
+      centres: false, arrows: 'direction', region: true, flow: 'none', tensors: 'none', square: 3, memory: 5, withShear: false, graph: 'none',
     },
   };
 }
@@ -42,6 +45,7 @@ export const LIMITS = {
   myosin: { tau: [0.1, 1000], shells: [0, 10] },
   dynamics: { dt: [0.0001, 0.2], friction: [0.01, 100], noise: [0, 1], stepsPerFrame: [1, 500] },
   wet: { contact: [0, 1000], side: [0, 1000], shape: [0, 1000], surface: [0, 100] },
+  shear: { amplitude: [1e-6, 2], period: [0.01, 100000], rate: [-10, 10], step: [0.0001, 0.05] },
   flips: { minLength: [0.001, 0.3], newLength: [0.002, 0.5] },
   growth: { rate: [0.001, 10], step: [1.01, 4] },
   view: { lineWidth: [0, 4], square: [1, 20], memory: [0.1, 1000] },
@@ -51,6 +55,7 @@ const CHOICES = {
   tissue: { boundary: ['periodic', 'open'], sizeBy: ['cell', 'box'], lattice: ['random', 'hexagonal'], shape: ['disc', 'rectangle'] },
   activity: { axis: ['shape', 'myosin', 'both'], which: ['all', 'crescent'] },
   myosin: { start: ['x', 'even'] },
+  shear: { mode: ['none', 'oscillating', 'steady', 'quasistatic'] },
   view: {
     cells: ['plain', 'shape', 'area', 'perimeter', 'pressure', 'shear', 'energy', 'speed', 'direction', 'sides', 'type', 'myosin', 'alignment',
       'divergence', 'rotation'],
@@ -59,7 +64,7 @@ const CHOICES = {
     arrows: ['none', 'direction', 'velocity'],
     flow: ['none', 'arrows', 'tracers'],
     tensors: ['none', 'stress', 'active', 'viscous', 'strain', 'rate', 'rearrangement'],
-    graph: ['none', 'energy', 'shape', 'exchanges', 'msd', 'barrier', 'wound', 'elongation'],
+    graph: ['none', 'energy', 'shape', 'exchanges', 'msd', 'stress', 'moduli', 'barrier', 'wound', 'elongation'],
   },
 };
 
@@ -72,7 +77,7 @@ export function readScene(source) {
   if (source.version !== VERSION) throw new Error(`Version ${source.version} of the scene format is not supported.`);
   const scene = defaultScene();
   for (const key of ['id', 'label']) if (typeof source[key] === 'string') scene[key] = source[key].slice(0, 120);
-  for (const group of ['tissue', 'mechanics', 'activity', 'myosin', 'dynamics', 'wet', 'flips', 'growth', 'view']) {
+  for (const group of ['tissue', 'mechanics', 'activity', 'myosin', 'dynamics', 'wet', 'shear', 'flips', 'growth', 'view']) {
     const given = source[group] ?? {};
     if (typeof given !== 'object') throw new Error(`"${group}" is not a group of settings.`);
     for (const [key, value] of Object.entries(given)) {
@@ -92,6 +97,12 @@ export function readScene(source) {
 
 /** Do the cells use myosin at all? They do if it gives the active stress its axis. */
 export const usesMyosin = ({ activity }) => activity.axis !== 'shape';
+
+/** How the box is sheared. An open tissue cannot be. */
+export const shearMode = ({ tissue, shear }) => (tissue.boundary === 'periodic' ? shear.mode : 'none');
+
+/** Steps in one cycle of oscillating shear, as in engine/src/shear.cpp. */
+export const stepsPerCycle = (period, dt) => 40 * Math.max(3, Math.ceil(period / (40 * dt) - 1e-9));
 
 /** Cell area and aspect ratio that follow from the way the size is given. */
 export function tissueOptions(tissue) {

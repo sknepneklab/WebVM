@@ -55,6 +55,13 @@ namespace webvm
     return changed;
   }
 
+  void Topology::limit_flips(int most)
+  {
+    _most_flips = most;
+    for (EH eh : _tissue.edges())
+      eh->data().flips = 0;
+  }
+
   T1Result Topology::flip(EH eh)
   {
     const std::uint32_t a = eh->he()->face()->uid, b = eh->he()->pair()->face()->uid;
@@ -63,6 +70,7 @@ namespace webvm
       return result;
     _events.t1++;
     auto& d = eh->data();
+    d.flips++;
     const std::uint32_t c = eh->he()->face()->uid, e = eh->he()->pair()->face()->uid;
     if ((c == d.lost_a && e == d.lost_b) || (c == d.lost_b && e == d.lost_a))
     {
@@ -102,6 +110,8 @@ namespace webvm
       }
       else if (!t1_enabled || len >= min_length || leaving(he->prev()->pair()->face()) || leaving(he->next()->pair()->face()))
         continue;                                    // and it does not get new sides
+      if (_most_flips > 0 && eh->data().flips >= _most_flips)
+        continue;
       const T1Result result = flip(eh);
       if (result == T1Result::Done)
         changed = true;

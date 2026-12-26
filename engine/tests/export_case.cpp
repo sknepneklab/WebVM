@@ -109,10 +109,11 @@ int main(int argc, char** argv)
   const bool honeycomb = std::strcmp(kind, "honeycomb") == 0;
   if (honeycomb)
     spec.lattice = Lattice::Hexagonal;
+  const bool sheared = std::strcmp(kind, "shear") == 0;
   const bool ajm = std::strcmp(argv[6], "ajm") == 0;
   const bool streak = std::strncmp(kind, "streak", 6) == 0;
   const double push = honeycomb ? 0.6 : ajm || streak || wet ? 0.0 : 0.3, Dr = ajm ? 0.0 : 0.5;
-  if (honeycomb || std::strcmp(kind, "periodic") == 0)
+  if (honeycomb || sheared || std::strcmp(kind, "periodic") == 0)
     sim.create_periodic(spec, seed);
   else
     sim.create_open(spec, seed);
@@ -163,7 +164,7 @@ int main(int argc, char** argv)
   std::fprintf(out, "\"min_length\": %.17g, \"new_length\": %.17g, ", sim.topology().min_length, sim.topology().new_length);
   std::fprintf(out, "\"push\": %.17g, \"Dr\": %.17g, ", push, Dr);
   std::fprintf(out, "\"zeta\": %.17g, \"m0\": %.17g, \"tau\": %.17g, \"shells\": %d, \"held\": %s, ", zeta, m0, tau, sim.myosin().shells, streak ? "true" : "false");
-  std::fprintf(out, "\"box\": [%.17g, %.17g], ", t.box().a().x, t.box().b().y);
+  std::fprintf(out, "\"box\": [%.17g, %.17g], ", t.box().lx(), t.box().ly());
   if (wet)
     std::fprintf(out, "\"wet\": {\"contact\": [%.17g, %.17g], \"side\": [%.17g, %.17g], \"shape\": [%.17g, %.17g]}, ",
                  contact[0], contact[1], side[0], side[1], shape[0], shape[1]);
@@ -172,8 +173,32 @@ int main(int argc, char** argv)
   vertices(t, "force", true);
   std::fprintf(out, ", ");
   faces(t, "faces");
-  const int done = sim.run(steps);
-  sim.refresh();
+  const double rate = 0.3;
+  int done = 0;
+  if (sheared && wet)
+  {
+    // AJM knows the friction due to shear only in a box that is still a rectangle, so this is one step without the deformation.
+    sim.forces().compute();
+    if (steps == 1 && sim.integrator().step(t, sim.wet(), sim.topology().version(), sim.driver(), sim.growth(), sim.constraints(), sim.rng(), 1.0, dt, rate).empty())
+      done = 1;
+    t.update_geometry();
+    sim.forces().compute_stress();
+    sim.wet().add_stress(t, rate);
+  }
+  else
+  {
+    if (sheared)
+    {
+      Shear::Settings shear;
+      shear.mode = Shear::Mode::Steady;
+      shear.rate = rate;
+      sim.set_shear(shear);
+    }
+    done = sim.run(steps);
+    sim.refresh();
+  }
+  if (sheared)
+    std::fprintf(out, ", \"rate\": %.17g, \"strain\": %.17g", rate, t.box().strain());
   std::fprintf(out, ", \"steps\": %d, \"t1\": %d, ", done, sim.topology().events().t1);
   link_statistics(sim);
   vertices(t, "r_end", false);

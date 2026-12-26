@@ -7,13 +7,13 @@ namespace webvm
 {
 
   std::string IntegratorBrownian::step(Tissue& tissue, WetFriction& wet, std::uint32_t version, JunctionDriver& driver, const Growth& growth,
-                                       Constraints& constraints, RNG& rng, double max_move)
+                                       Constraints& constraints, RNG& rng, double max_move, double dt, double shear_rate)
   {
     if (wet.enabled)
     {
       if (temperature > 0.0)
         return "Wet friction only works without noise.";
-      const std::string problem = wet.solve(tissue, friction, version);
+      const std::string problem = wet.solve(tissue, friction, version, shear_rate);
       if (!problem.empty())
         return problem;
     }

@@ -174,7 +174,7 @@ namespace webvm
       const Box& box = sim.tissue().box();
       if (box.periodic())
       {
-        high = Vec(0.5*box.a().x, 0.5*box.b().y);
+        high = Vec(0.5*box.lx(), 0.5*box.ly());
         low = -high;
         return;
       }

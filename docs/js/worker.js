@@ -5,7 +5,8 @@
 
 import createWebVM from '../engine/webvm.mjs';
 import { Tracker, cellMean, elongation } from './analysis.js';
-import { usesMyosin } from './scene.js';
+import { Box } from './box.js';
+import { shearMode, usesMyosin } from './scene.js';
 
 const FLOW_WIDTH = 1.5;            // cell sizes over which the flow is averaged
 const LONGEST_FRAME = 40;          // ms spent stepping before a frame is sent, whatever stepsPerFrame says
@@ -25,14 +26,9 @@ const tracker = new Tracker();
 
 const refuse = (reason) => { if (reason) throw new Error(reason); };
 
-function box() {
-  const s = engine.status();
-  return s.periodic ? [s.lx, s.ly] : [0, 0];
-}
-
 function mark() {
   const { cellId, cellKind } = engine.connectivity();
-  tracker.mark(cellId, cellKind, engine.centres(), box(), engine.status().time);
+  tracker.mark(cellId, cellKind, engine.centres(), new Box(engine.status()), engine.status().time);
 }
 
 /** Let every cell push itself so hard that a tissue in which all push the same way moves with speed v0. */
@@ -73,6 +69,12 @@ function applyFriction() {
   engine.setDynamics(dynamics.dt, enabled ? surface : dynamics.friction, enabled ? 0 : dynamics.noise);
 }
 
+function applyShear() {
+  refuse(engine.setShear({ ...settings.shear, mode: shearMode(settings) }));
+  const { mechanics, activity, dynamics: { friction, noise }, wet } = settings;
+  whenChanged('response', [mechanics, activity, friction, noise, wet], () => engine.measureShearAgain());
+}
+
 function applySettings() {
   const { mechanics, dynamics, flips } = settings;
   whenChanged('outline', mechanics.holdOutline, () => engine.holdOutline(mechanics.holdOutline));
@@ -87,26 +89,33 @@ function applySettings() {
   applyActivity();
   engine.setGrowthRate(settings.growth.rate);
   applyFriction();
+  applyShear();
   stepsPerFrame = dynamics.stepsPerFrame;
 }
 
 /** Let the tissue come to rest without noise, with passive cells and with friction only with the surface. Gives up quietly after a while: a floppy tissue relaxes slowly. */
 function settle(longest = 400) {
   const { dt, friction } = settings.dynamics;
+  refuse(engine.setShear({ mode: 'none' }));
   refuse(engine.setWet({ enabled: false }));
   engine.setDynamics(dt, friction, 0);
   push(0);
   refuse(engine.setForce('nematic', 'zeta', 1, 0));
   refuse(engine.setMyosin({ feedback: false }));
-  const chunk = Math.max(1, Math.round(5 / dt));
-  let before = engine.status().energy;
-  for (let t = 0; t < longest; t += 5) {
-    if (engine.run(chunk) < chunk) break;
-    const now = engine.status().energy;
-    if (Math.abs(before - now) < 1e-7 * engine.status().cells) break;
-    before = now;
+  if (shearMode(settings) !== 'none') {
+    engine.relax(20000);                            // the answer to a small strain is only right if nothing else moves
+  } else {
+    const chunk = Math.max(1, Math.round(5 / dt));
+    let before = engine.status().energy;
+    for (let t = 0; t < longest; t += 5) {
+      if (engine.run(chunk) < chunk) break;
+      const now = engine.status().energy;
+      if (Math.abs(before - now) < 1e-7 * engine.status().cells) break;
+      before = now;
+    }
   }
   applyFriction();
+  applyShear();
   push(settings.activity.v0);
   applyActivity();
 }
@@ -150,7 +159,8 @@ function sendFrame(extra = {}) {
   }
   frame.elongation = elongation(engine.deformation(true));
   frame.meanShape = cellMean(engine.cellValues('shape'), engine.connectivity().cellKind);
-  frame.msd = tracker.update(engine.connectivity().cellId, engine.connectivity().cellKind, engine.centres());
+  frame.msd = tracker.update(engine.connectivity().cellId, engine.connectivity().cellKind, engine.centres(), new Box(status));
+  if (shearMode(settings) === 'oscillating') frame.loop = { last: engine.shearLoop(true).slice(), now: engine.shearLoop(false).slice() };
   frame.markedAt = tracker.start;
   frame.woundArea = status.wounds ? woundArea() : 0;
   frame.cell = engine.cellInfo(shown.cell);

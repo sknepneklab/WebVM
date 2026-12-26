@@ -7,8 +7,9 @@
 import { EXAMPLES } from '../examples/index.js';
 import { ajmRemarks, ajmScript, ajmTissue } from './ajm.js';
 import { EngineClient } from './engine-client.js';
+import { ShearExperiment } from './experiments/shear.js';
 import { T1Experiment } from './experiments/t1.js';
-import { clone, defaultScene, readScene, tissueOptions } from './scene.js';
+import { clone, defaultScene, readScene, shearMode, tissueOptions } from './scene.js';
 import { $, download, h } from './ui/dom.js';
 import { History } from './ui/graphs.js';
 import { icon } from './ui/icons.js';
@@ -35,6 +36,7 @@ export class App {
       onCrash: (message) => this.notice(message, true),
     });
     this.t1 = new T1Experiment(this);
+    this.shear = new ShearExperiment(this);
     this.viewer.painters.push((ink, viewer) => this.t1.paint(ink, viewer), (ink, viewer) => this.#paintSelection(ink, viewer),
       (ink, viewer) => this.#paintTool(ink, viewer));
     this.on('drawn', () => {
@@ -62,11 +64,12 @@ export class App {
       this.select();
       this.emit('tissue');
     }
-    const s = frame.status;
+    const s = frame.status, { sheared } = s, atRest = shearMode(this.scene) === 'quasistatic' && sheared.ready;
     this.history.add({
-      time: s.time, energy: s.energy / s.cells, shape: frame.meanShape, exchanges: s.lastingFlips / s.cells,
+      time: s.time, energy: (atRest ? sheared.energy : s.energy) / s.cells, shape: frame.meanShape, exchanges: s.lastingFlips / s.cells,
       msd: frame.msd / s.cellSize ** 2, woundArea: frame.woundArea / s.cellSize ** 2, flips: s.flips, cells: s.cells, wounds: s.wounds, area: s.meanArea,
       elongation: frame.elongation.total, byNeighbours: frame.elongation.rearranged, byShape: frame.elongation.cells,
+      strain: sheared.strain, shearStress: sheared.stress,
     });
     this.#prune();
     this.viewer.show(frame);
@@ -143,10 +146,12 @@ export class App {
 
   /** Change one setting. The panel is drawn again if other controls depend on it. */
   change(group, key, value) {
-    if (this.scene[group][key] === value) return;
+    const before = this.scene[group][key];
+    if (before === value) return;
     this.scene[group][key] = value;
     if (group === 'tissue') {
       if (key === 'boundary' || key === 'sizeBy') this.#matchSize(key);
+      if (value === 'open') this.scene.shear.mode = 'none';
       if (key !== 'settle') this.reset();
       this.sidebar.renderPanel();
       return;
@@ -158,8 +163,9 @@ export class App {
       return;
     }
     this.#sendSettings();
-    if (key === 'axis' || key === 'which' || (group === 'wet' && key === 'enabled')) this.sidebar.renderPanel();
-    if (group === 'mechanics' || group === 'activity' || group === 'wet' || key === 'noise') {
+    if (group === 'shear' && key === 'mode' && [before, value].includes('quasistatic')) this.history.clear();       // curves against time and against strain do not mix
+    if (key === 'axis' || key === 'which' || (group === 'wet' && key === 'enabled') || (group === 'shear' && key === 'mode')) this.sidebar.renderPanel();
+    if (group === 'mechanics' || group === 'activity' || group === 'wet' || key === 'noise' || (group === 'shear' && (key === 'mode' || key === 'rate'))) {
       clearTimeout(this.remeasure);
       this.remeasure = setTimeout(() => this.measureAgain(), 300);
     }
@@ -220,7 +226,7 @@ export class App {
       this.good = clone(this.scene.tissue);
       clearTimeout(busy);
       this.notice(null);
-      this.measured = this.#runName();
+      this.measured = this.runName();
       this.pastRuns = [];
       return true;
     } catch (error) {
@@ -253,6 +259,7 @@ export class App {
     this.scene = readScene(source);
     this.example = EXAMPLES.find((e) => e.id === this.scene.id);
     this.t1.forget();
+    this.shear.forget();
     this.good = null;
     this.emit('scene');
     await this.show();
@@ -274,9 +281,10 @@ export class App {
 
   // ------------------------------------------------------------ measurement
 
-  #runName() {
-    const { mechanics: { p0 }, activity: { v0, Dr, zeta }, wet } = this.scene;
-    return [`p₀ = ${p0}`, ...(wet.enabled ? ['wet friction'] : []), ...(v0 > 0 ? [`v₀ = ${v0}`, `Dᵣ = ${Dr}`] : []), ...(zeta !== 0 ? [`ζ = ${zeta}`] : [])].join(', ');
+  /** The settings that make this run different from others. */
+  runName() {
+    const { mechanics: { p0 }, activity: { v0, Dr, zeta }, wet, shear } = this.scene, mode = shearMode(this.scene);
+    return [`p₀ = ${p0}`, ...(mode === 'steady' ? [`rate ${shear.rate}`] : mode === 'quasistatic' ? ['at rest'] : []), ...(wet.enabled ? ['wet friction'] : []), ...(v0 > 0 ? [`v₀ = ${v0}`, `Dᵣ = ${Dr}`] : []), ...(zeta !== 0 ? [`ζ = ${zeta}`] : [])].join(', ');
   }
 
   /** Measure displacements from here on. The finished run stays in the graph. */
@@ -284,7 +292,7 @@ export class App {
     clearTimeout(this.remeasure);
     const { x, y } = this.history.column('msd', this.frame?.markedAt), start = this.frame?.markedAt ?? 0;
     if (x.length > 10) this.pastRuns = [...this.pastRuns.filter((r) => r.name !== this.measured), { x: x.map((t) => t - start), y, name: this.measured }].slice(-3);
-    this.measured = this.#runName();
+    this.measured = this.runName();
     if (settle) {
       const running = this.running;
       this.notice('Relaxing the tissue …');

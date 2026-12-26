@@ -47,6 +47,10 @@ namespace webvm
       //! Apply the rules once. Call it after the vertices have moved. Returns true if anything changed.
       bool step();
 
+      //! From now on no junction flips by itself more often than this. Zero means that there is no limit.
+      /*! Four cells can be at rest only if they meet in a point. A junction between them would then flip back and forth forever. */
+      void limit_flips(int most);
+
       //! Flip one junction now, whatever its length and even if t1_enabled is off.
       T1Result flip_junction(int edge);
 
@@ -107,6 +111,7 @@ namespace webvm
       Tissue& _tissue;
       Events _events;
       std::uint32_t _version = 0;
+      int _most_flips = 0;
   };
 
 }

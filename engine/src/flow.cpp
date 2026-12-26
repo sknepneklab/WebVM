@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace webvm
 {
@@ -19,6 +20,7 @@ namespace webvm
         _before.resize(fh.idx() + 1);
       _before[fh.idx()] = fh->data().rc;
     }
+    _strain_before = tissue.box().strain();
     _since = 0.0;
     _count = 0;
   }
@@ -27,7 +29,7 @@ namespace webvm
   {
     for (FH fh : tissue.faces())
       fh->data().flow = Vec();
-    _weight = 0.0;
+    _weight = _shear = 0.0;
     remember(tissue);
   }
 
@@ -42,9 +44,10 @@ namespace webvm
     for (FH fh : tissue.faces())
       if (fh->is_cell())
       {
-        const Vec v = (1.0/_since)*tissue.box().min_image(fh->data().rc - _before[fh.idx()]);
+        const Vec v = (1.0/_since)*displacement(tissue.box(), _before[fh.idx()], _strain_before, fh->data().rc);
         fh->data().flow = keep*fh->data().flow + (1.0 - keep)*v;
       }
+    _shear = keep*_shear + (1.0 - keep)*(tissue.box().strain() - _strain_before)/_since;
     _weight = keep*_weight + (1.0 - keep);
     remember(tissue);
   }
@@ -63,7 +66,7 @@ namespace webvm
       }
     if (_box.periodic())
     {
-      low = Vec(-0.5*_box.a().x, -0.5*_box.b().y);
+      low = Vec(-0.5*_box.lx(), -0.5*_box.ly());
       high = -low;
     }
     if (all.empty())
@@ -84,27 +87,33 @@ namespace webvm
 
   FlowField::Sample FlowField::at(const Vec& r) const
   {
-    // Bins to look at in one direction, each of them once
-    auto range = [this](double x, double low, double d, int n)
-    {
-      std::vector<int> bins;
-      const int first = static_cast<int>(std::floor((x - _reach - low)/d)), last = static_cast<int>(std::floor((x + _reach - low)/d));
-      if (_box.periodic())
-        for (int k = first; k <= last && k < first + n; k++)
-          bins.push_back(((k % n) + n) % n);
-      else
-        for (int k = std::max(0, std::min(n - 1, first)); k <= std::max(0, std::min(n - 1, last)); k++)
-          bins.push_back(k);
-      return bins;
-    };
     double weight = 0.0, covered = 0.0;
     Vec slope, sum, dx, dy;                              // sums of w, grad w, w v, dw/dx v and dw/dy v
     const double c = 0.5/(_width*_width);
-    for (int j : range(r.y, _corner.y, _dy, _ny))
-      for (int i : range(r.x, _corner.x, _dx, _nx))
-        for (const Entry& e : _bins[j*_nx + i])
+    // Bins within reach. In a periodic box they can lie in a copy of it, and copies in other rows are shifted by the shear.
+    auto range = [this](double x, double low, double d, int n)
+    {
+      int first = static_cast<int>(std::floor((x - _reach - low)/d)), last = static_cast<int>(std::floor((x + _reach - low)/d));
+      if (!_box.periodic())
+      {
+        first = std::max(0, std::min(n - 1, first));
+        last = std::max(0, std::min(n - 1, last));
+      }
+      return std::make_pair(first, last);
+    };
+    auto copy = [](int k, int n) { return k >= 0 ? k/n : -((n - 1 - k)/n); };
+    const auto [j0, j1] = range(r.y, _corner.y, _dy, _ny);
+    for (int j = j0; j <= j1; j++)
+    {
+      const int row = copy(j, _ny);
+      const auto [i0, i1] = range(r.x - row*_box.tilt(), _corner.x, _dx, _nx);
+      for (int i = i0; i <= i1; i++)
+      {
+        const int column = copy(i, _nx);
+        const Vec shift(column*_box.lx() + row*_box.tilt(), row*_box.ly());
+        for (const Entry& e : _bins[(j - row*_ny)*_nx + i - column*_nx])
         {
-          const Vec d = _box.min_image(e.r - r);
+          const Vec d = e.r + shift - r;
           if (d.len2() > _reach*_reach)
             continue;
           const double w = std::exp(-c*d.len2());
@@ -116,6 +125,8 @@ namespace webvm
           dx += g.x*e.v;
           dy += g.y*e.v;
         }
+      }
+    }
     Sample s;
     // Inside the tissue the weights times the cell areas add up to the integral of the Gaussian, at a straight edge to half of it.
     s.inside = covered > 0.45*2.0*M_PI*_width*_width;

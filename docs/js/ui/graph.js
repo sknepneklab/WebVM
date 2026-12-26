@@ -115,6 +115,16 @@ class Plot {
     }
   }
 
+  /** A point with a rim in the colour of the paper. */
+  dot(ink, x, y, colour) {
+    for (const [radius, fill] of [[6, this.colour.surface], [4, colour]]) {
+      ink.fillStyle = fill;
+      ink.beginPath();
+      ink.arc(x, y, radius, 0, 7);
+      ink.fill();
+    }
+  }
+
   /** Text inside the plot, with a rim in the colour of the paper so that it can be read across a line. */
   note(ink, text, x, y, colour) {
     ink.strokeStyle = this.colour.surface;
@@ -142,8 +152,9 @@ class Plot {
 }
 
 /**
- * series: [{ x, y, name, past, tone, dashed, label }]. The pointer reads the last one that is not past, or all that have a
- * label if there are any. tone is the place of the colour, from 0. Series with labels need a key next to the graph.
+ * series: [{ x, y, name, past, tone, dashed, thin, dots, label }]. dots draws points and no line. The pointer reads
+ * the last one that is not past, or all that have a label if there are any. tone is the place of the colour, from 0.
+ * Series with labels need a key next to the graph.
  * options: xLabel, yLabel, xName, yName, log, reference: { value, name }, mark: { x, name }, least (smallest height of the axis)
  */
 export class LineGraph extends Plot {
@@ -220,10 +231,19 @@ export class LineGraph extends Plot {
     const ends = [];
     for (const s of this.series) {
       ink.strokeStyle = s.past ? this.colour.past : this.colour.tones[s.tone ?? 0];
-      ink.lineWidth = s.past ? REST : DATA;
+      ink.lineWidth = s.past || s.thin ? REST : DATA;
       ink.setLineDash(s.dashed ? [6, 4] : []);
       ink.beginPath();
       let drawing = false, last = -1;
+      if (s.dots) {
+        for (let i = 0; i < s.x.length; i++) {
+          if (!usable(s.x[i]) || !usable(s.y[i])) continue;
+          this.dot(ink, X(s.x[i]), Y(s.y[i]), ink.strokeStyle);
+          last = i;
+        }
+        if (s.name && last >= 0) ends.push({ s, x: X(s.x[last]), y: Y(s.y[last]) - 4 });
+        continue;
+      }
       for (let i = 0; i < s.x.length; i++) {
         if (!usable(s.x[i]) || !usable(s.y[i])) {
           drawing = false;
@@ -252,10 +272,12 @@ export class LineGraph extends Plot {
     const placed = [];
     ink.textAlign = 'right';
     ink.textBaseline = 'bottom';
-    for (const end of ends.sort((a, b) => !!a.s.past - !!b.s.past)) {
-      if (placed.some((p) => Math.abs(p.y - end.y) < 13 && Math.abs(p.x - end.x) < 90)) continue;
-      placed.push(end);
-      this.note(ink, end.s.name, Math.min(right, end.x + 2), Math.max(MARGIN.top + 12, end.y - 4), end.s.past ? this.colour.faint : this.colour.text);
+    for (const { s, x, y } of ends.sort((a, b) => !!a.s.past - !!b.s.past)) {
+      const wide = ink.measureText(s.name).width, to = Math.max(MARGIN.left + 4 + wide, Math.min(right, x + 2));
+      const place = { from: to - wide, to, y: Math.max(MARGIN.top + 12, y - 4) };
+      if (placed.some((p) => Math.abs(p.y - place.y) < 13 && p.from < place.to + 6 && place.from < p.to + 6)) continue;
+      placed.push(place);
+      this.note(ink, s.name, to, place.y, s.past ? this.colour.faint : this.colour.text);
     }
 
     const s = this.series.findLast((item) => !item.past);
@@ -280,15 +302,7 @@ export class LineGraph extends Plot {
     ink.stroke();
     const together = this.series.filter((item) => item.label && usable(item.y[best])).sort((a, b) => a.tone - b.tone);
     for (const item of together.length ? together : [s]) {
-      const height = item === s ? y : Y(item.y[best]);
-      ink.fillStyle = this.colour.surface;
-      ink.beginPath();
-      ink.arc(x, height, 6, 0, 7);
-      ink.fill();
-      ink.fillStyle = this.colour.tones[item.tone ?? 0];
-      ink.beginPath();
-      ink.arc(x, height, 4, 0, 7);
-      ink.fill();
+      this.dot(ink, x, item === s ? y : Y(item.y[best]), this.colour.tones[item.tone ?? 0]);
     }
     this.showTip(x, MARGIN.top, [...(together.length ? together.map((item) => [format(item.y[best]), item.label]) : [[format(s.y[best]), yName]]), [format(s.x[best]), xName]]);
   }
