@@ -7,10 +7,12 @@
 import { EXAMPLES } from '../examples/index.js';
 import { ajmRemarks, ajmScript, ajmTissue } from './ajm.js';
 import { EngineClient } from './engine-client.js';
+import { RestExperiment } from './experiments/rest.js';
 import { ShearExperiment } from './experiments/shear.js';
 import { T1Experiment } from './experiments/t1.js';
 import { PS, showsOrder } from './order.js';
-import { clone, defaultScene, readScene, shearMode, tissueOptions } from './scene.js';
+import { samosRemarks, samosScript, samosTissue } from './samos.js';
+import { clone, defaultScene, movesCentres, readScene, shearMode, tissueOptions } from './scene.js';
 import { $, download, h } from './ui/dom.js';
 import { History } from './ui/graphs.js';
 import { icon } from './ui/icons.js';
@@ -38,6 +40,7 @@ export class App {
     });
     this.t1 = new T1Experiment(this);
     this.shear = new ShearExperiment(this);
+    this.rest = new RestExperiment(this);
     this.viewer.painters.push((ink, viewer) => this.t1.paint(ink, viewer), (ink, viewer) => this.#paintSelection(ink, viewer),
       (ink, viewer) => this.#paintTool(ink, viewer));
     this.on('drawn', () => {
@@ -145,14 +148,40 @@ export class App {
 
   // --------------------------------------------------------------- settings
 
-  /** Change one setting. The panel is drawn again if other controls depend on it. */
+  /** Why a setting does not go together with the present model or tissue; empty if it does. */
+  #clash(group, key, value) {
+    if (group === 'model' && value === 'centres') {
+      if (this.scene.tissue.boundary !== 'periodic') return 'Cell centres can only move in a periodic tissue.';
+      if (shearMode(this.scene) !== 'none' || this.frame?.status.strain) return 'Cell centres cannot take over a sheared tissue. Stop the shear and press Reset first.';
+      if (this.frame?.status.wounds) return 'Cell centres cannot take over a tissue with wounds. Let them close, or press Reset first.';
+    }
+    if (movesCentres(this.scene) && ((group === 'shear' && key === 'mode' && value !== 'none') || (group === 'wet' && key === 'enabled' && value)))
+      return `The active vertex model has no ${group === 'shear' ? 'shear' : 'friction between cells'} here. Let the vertices move instead of the cell centres.`;
+    return '';
+  }
+
+  /** Change one setting. The panel is drawn again if other controls depend on it. Returns false if it is refused. */
   change(group, key, value) {
     const before = this.scene[group][key];
-    if (before === value) return;
+    if (before === value) return true;
+    const clash = this.#clash(group, key, value);
+    if (clash) {
+      this.sidebar.renderPanel();
+      this.notice(clash, true);
+      return false;
+    }
+    this.#set(group, key, value, before);
+    return true;
+  }
+
+  #set(group, key, value, before) {
     this.scene[group][key] = value;
     if (group === 'tissue') {
       if (key === 'boundary' || key === 'sizeBy') this.#matchSize(key);
-      if (value === 'open') this.scene.shear.mode = 'none';
+      if (value === 'open') {
+        this.scene.shear.mode = 'none';
+        this.scene.model.moves = 'vertices';
+      }
       if (key !== 'settle') this.reset();
       this.sidebar.renderPanel();
       return;
@@ -163,10 +192,18 @@ export class App {
       if (key === 'graph') this.emit('graph');
       return;
     }
+    if (group === 'model' && key === 'moves') {
+      this.scene.wet.enabled = false;
+      this.t1.stop();
+    }
     this.#sendSettings();
+    if (group === 'model' && key === 'moves') {
+      this.sidebar.renderPanel();
+      this.emit('model');
+    }
     if (group === 'shear' && key === 'mode' && [before, value].includes('quasistatic')) this.history.clear();       // curves against time and against strain do not mix
     if (key === 'axis' || key === 'which' || (group === 'wet' && key === 'enabled') || (group === 'shear' && key === 'mode')) this.sidebar.renderPanel();
-    if (group === 'mechanics' || group === 'activity' || group === 'wet' || key === 'noise' || (group === 'shear' && (key === 'mode' || key === 'rate'))) {
+    if (group === 'model' || group === 'mechanics' || group === 'activity' || group === 'wet' || key === 'noise' || (group === 'shear' && (key === 'mode' || key === 'rate'))) {
       clearTimeout(this.remeasure);
       this.remeasure = setTimeout(() => this.measureAgain(), 300);
     }
@@ -189,15 +226,20 @@ export class App {
   }
 
   /** Sliders can fire faster than the worker answers, so only the latest settings are sent. */
-  async #sendSettings() {
+  #sendSettings() {
     this.unsent = true;
-    if (this.sending) return;
-    this.sending = true;
-    while (this.unsent) {
-      this.unsent = false;
-      await this.try(() => this.engine.send('settings', clone(this.scene)));
-    }
-    this.sending = false;
+    this.sending ??= (async () => {
+      while (this.unsent) {
+        this.unsent = false;
+        await this.try(() => this.engine.send('settings', clone(this.scene)));
+        if (!this.unsent && this.frame && this.frame.moves !== this.scene.model.moves) {      // the engine has refused the other model
+          this.scene.model.moves = this.frame.moves;
+          this.sidebar.renderPanel();
+          this.emit('model');
+        }
+      }
+      this.sending = null;
+    })();
   }
 
   /** Tell the worker which values the picture needs. */
@@ -262,6 +304,7 @@ export class App {
     this.example = EXAMPLES.find((e) => e.id === this.scene.id);
     this.t1.forget();
     this.shear.forget();
+    this.rest.forget();
     this.good = null;
     this.emit('scene');
     await this.show();
@@ -274,8 +317,9 @@ export class App {
     await this.try(async () => {
       for (const [path, value] of Object.entries(set)) {
         const [group, key] = path.split('.');
-        this.change(group, key, value);
+        if (!this.change(group, key, value)) return;
       }
+      await this.sending;                          // run() needs the engine to have all settings
       await run?.(this);
     });
     this.sidebar.renderPanel();
@@ -286,7 +330,7 @@ export class App {
   /** The settings that make this run different from others. */
   runName() {
     const { mechanics: { p0 }, activity: { v0, Dr, zeta }, wet, shear } = this.scene, mode = shearMode(this.scene);
-    return [`p₀ = ${p0}`, ...(mode === 'steady' ? [`rate ${shear.rate}`] : mode === 'quasistatic' ? ['at rest'] : []), ...(wet.enabled ? ['wet friction'] : []), ...(v0 > 0 ? [`v₀ = ${v0}`, `Dᵣ = ${Dr}`] : []), ...(zeta !== 0 ? [`ζ = ${zeta}`] : [])].join(', ');
+    return [`p₀ = ${p0}`, ...(movesCentres(this.scene) ? ['centres move'] : []), ...(mode === 'steady' ? [`rate ${shear.rate}`] : mode === 'quasistatic' ? ['at rest'] : []), ...(wet.enabled ? ['wet friction'] : []), ...(v0 > 0 ? [`v₀ = ${v0}`, `Dᵣ = ${Dr}`] : []), ...(zeta !== 0 ? [`ζ = ${zeta}`] : [])].join(', ');
   }
 
   /** Measure displacements from here on. The finished run stays in the graph. */
@@ -456,13 +500,20 @@ export class App {
     download(this.fileName('cells', 'csv'), `${[names.join(','), ...rows].join('\n')}\n`, 'text/csv');
   }
 
-  /** The tissue or the run script for AJM. The run pauses, so that the two belong together. Returns what AJM does differently. */
-  async saveForAJM(what) {
+  /** The code that can go on with this tissue: AJM if the vertices move, SAMoS if the centres of the cells do. */
+  get partner() {
+    return movesCentres(this.scene) ? { name: 'SAMoS', id: 'samos', tissue: samosTissue, script: samosScript, remarks: samosRemarks }
+      : { name: 'AJM', id: 'ajm', tissue: ajmTissue, script: ajmScript, remarks: ajmRemarks };
+  }
+
+  /** The tissue or the run script for this code. The run pauses, so that the two belong together. Returns what the code does differently. */
+  async saveForPartner(what) {
     if (this.running) await this.pause();
-    const { state, status, changing } = await this.engine.send('state'), remarks = ajmRemarks(this.scene, state, status, changing);
+    const { id, tissue, script, remarks: differences } = this.partner;
+    const { state, status, changing } = await this.engine.send('state'), remarks = differences(this.scene, state, status, changing);
     const name = (part, extension) => `vertex-model-${this.scene.id}-${part}-t${status.time.toFixed(1)}.${extension}`;
-    if (what === 'tissue') download(name('ajm', 'json'), JSON.stringify(ajmTissue(state, status)), 'application/json');
-    else download(name('ajm-run', 'py'), ajmScript(this.scene, state, status, name('ajm', 'json'), remarks), 'text/x-python');
+    if (what === 'tissue') download(name(id, 'json'), JSON.stringify(tissue(state, status)), 'application/json');
+    else download(name(`${id}-run`, 'py'), script(this.scene, state, status, name(id, 'json'), remarks), 'text/x-python');
     return remarks;
   }
 

@@ -7,6 +7,7 @@
 //     tries   buttons: { label, set: { 'mechanics.p0': 3.4 }, run(app) }. set changes settings, run does anything else
 //   open(app)   optional, called once the tissue is there
 
+import centres from './centres.js';
 import crawling from './crawling.js';
 import free from './free.js';
 import order from './order.js';
@@ -17,4 +18,4 @@ import t1 from './t1.js';
 import wound from './wound.js';
 import yielding from './yielding.js';
 
-export const EXAMPLES = [free, rigidity, crawling, order, t1, rheology, yielding, wound, streak];
+export const EXAMPLES = [free, rigidity, crawling, centres, order, t1, rheology, yielding, wound, streak];

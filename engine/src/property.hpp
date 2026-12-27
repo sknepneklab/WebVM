@@ -71,6 +71,8 @@ namespace webvm
       double area = 0.0;      //!< Signed area (set by Mesh::update_geometry)
       double perim = 0.0;     //!< Perimeter (set by Mesh::update_geometry)
       Vec rc;                 //!< Centroid, inside the box (set by Mesh::update_geometry)
+      Vec centre;             //!< What moves in the active vertex model; see CentreModel. Not the centroid
+      Vec force;              //!< Force on it
       SymTensor stress;       //!< Cell stress, positive if tensile
       SymTensor viscous;      //!< Stress from friction between and inside cells, not part of the above; see WetFriction
     };

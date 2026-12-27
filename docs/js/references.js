@@ -4,6 +4,7 @@ export const REFERENCES = {
   bi2015: ['Bi, Lopez, Schwarz & Manning, “A density-independent rigidity transition in biological tissues”, Nat. Phys. 11, 1074 (2015)', '10.1038/nphys3471'],
   bi2016: ['Bi, Yang, Marchetti & Manning, “Motility-driven glass and jamming transitions in biological tissues”, Phys. Rev. X 6, 021011 (2016)', '10.1103/PhysRevX.6.021011'],
   barton2017: ['Barton, Henkes, Weijer & Sknepnek, “Active vertex model for cell-resolution description of epithelial tissue mechanics”, PLoS Comput. Biol. 13, e1005569 (2017)', '10.1371/journal.pcbi.1005569'],
+  sussman2018: ['Sussman & Merkel, “No unjamming transition in a Voronoi model of biological tissue”, Soft Matter 14, 3397 (2018)', '10.1039/c7sm02127e'],
   fletcher2014: ['Fletcher, Osterfield, Baker & Shvartsman, “Vertex models of epithelial morphogenesis”, Biophys. J. 106, 2291 (2014)', '10.1016/j.bpj.2013.11.4498'],
   tetley2019: ['Tetley, Staddon, Heller, Hoppe, Banerjee & Mao, “Tissue fluidity promotes epithelial wound healing”, Nat. Phys. 15, 1195 (2019)', '10.1038/s41567-019-0618-1'],
   lin2023: ['Lin, Merkel & Rupprecht, “Structure and rheology in vertex models under cell-shape-dependent active stresses”, Phys. Rev. Lett. 130, 058202 (2023)', '10.1103/PhysRevLett.130.058202'],

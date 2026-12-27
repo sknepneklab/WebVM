@@ -19,12 +19,15 @@ namespace webvm
 
       explicit ForceCompute(Tissue& tissue) : _tissue{tissue} { }
 
-      //! Switch a term on: "area", "perimeter", "margin", "propulsion" or "nematic".
+      //! Switch a term on: "area", "perimeter", "margin", "propulsion", "nematic" or "repulsion".
       void add(const std::string& name);
       void remove(const std::string& name) { _forces.erase(name); }
       Force& get(const std::string& name);
 
-      void compute();                                   //!< Forces on vertices and tensions of edges
+      //! Active vertex model: what can act on the centres of cells does so from now on.
+      void use_centres(bool centres);
+
+      void compute();                                   //!< Forces on vertices (and centres), and tensions of edges
       void compute_stress();                            //!< Stress of every cell
       double energy(FH fh);
       double energy();
@@ -34,6 +37,7 @@ namespace webvm
 
       Tissue& _tissue;
       std::map<std::string, std::unique_ptr<Force>> _forces;
+      bool _centres = false;
   };
 
 }

@@ -86,6 +86,60 @@ function make(options) {
   open.delete();
 }
 
+// The centres of the cells move instead of the vertices.
+{
+  const engine = make({ boundary: 'periodic', cells: 100, seed: 3 });
+  engine.setTarget(0, 1, 3.9);
+  engine.setForce('area', 'k', 0, 1);
+  engine.setForce('perimeter', 'k', 0, 1);
+  engine.setDynamics(0.02, 1, 0);
+  assert.equal(engine.seeds().length, 0);
+  assert.equal(engine.state().seed.length, 0);
+  assert.match(engine.setModel('middle'), /middle/);
+  const before = engine.positions().slice();
+  assert.equal(engine.setModel('centres'), '');
+  assert.equal(engine.seeds().length, 200);
+  engine.positions().forEach((x, i) => assert.ok(Math.abs(x - before[i]) < 1e-5));       // nothing has moved since the tissue was made
+  assert.equal(engine.setForce('propulsion', 'f', 0, 0.2), '');
+  assert.equal(engine.run(2000), 2000);
+  assert.ok(engine.status().flips > 0);
+  assert.equal(engine.checkMesh(), '');
+
+  // Both ends of a junction are as far from the centre on its left as from that on its right.
+  const { junctionVertices, junctionCells } = engine.connectivity(), r = engine.positions(), c = engine.seeds(), { lx, ly } = engine.status();
+  const far = (v, k) => {
+    const x = r[2 * v] - c[2 * k], y = r[2 * v + 1] - c[2 * k + 1];
+    return Math.hypot(x - lx * Math.round(x / lx), y - ly * Math.round(y / ly));
+  };
+  junctionVertices.forEach((v, i) => {
+    const j = i >> 1;
+    assert.ok(Math.abs(far(v, junctionCells[2 * j]) - far(v, junctionCells[2 * j + 1])) < 1e-4);
+  });
+  const state = engine.state();
+  state.seed.forEach((x, i) => assert.ok(Math.abs(x - c[i]) < 1e-5));
+
+  const id = engine.connectivity().cellId[5];
+  for (const reason of [engine.ablateCells([id]), engine.fuseCells([id, engine.connectivity().cellId[6]]), engine.setShear({ mode: 'steady', rate: 0.1 })]) assert.notEqual(reason, '');
+  assert.equal(engine.divideCells([id], true), '');
+  assert.equal(engine.status().cells, 101);
+  assert.equal(engine.removeCells([id]), '');
+  assert.equal(engine.run(2000), 2000);
+  assert.equal(engine.status().cells, 100);
+
+  assert.equal(engine.setForce('propulsion', 'f', 0, 0), '');
+  const energy = engine.status().energy;
+  engine.relax(3000);
+  assert.ok(engine.status().energy < energy);
+  assert.equal(engine.setModel('vertices'), '');
+  assert.equal(engine.seeds().length, 0);
+  assert.equal(engine.run(100), 100);
+  engine.delete();
+
+  const open = make({ boundary: 'open', cells: 50 });
+  assert.match(open.setModel('centres'), /periodic/);
+  open.delete();
+}
+
 // Large enough to run out of a small stack.
 for (const cells of [1500, 5000]) {
   const engine = make({ boundary: 'periodic', cells, seed: 2 });

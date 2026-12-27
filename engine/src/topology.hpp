@@ -54,6 +54,9 @@ namespace webvm
       //! Flip one junction now, whatever its length and even if t1_enabled is off.
       T1Result flip_junction(int edge);
 
+      //! Give the cells of a periodic tissue the contacts of these polygons, see Mesh::rewire. Cells that are not listed leave.
+      void rewire(const std::vector<FH>& cells, const std::vector<Vec>& points, const std::vector<std::vector<int>>& polygons);
+
       // Changes made by hand. If something is refused, reason says why. Those that take several cells
       // do what they can, and return false only if they could do nothing at all.
 

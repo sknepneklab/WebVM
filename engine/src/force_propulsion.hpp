@@ -8,6 +8,8 @@
 // where a vertex feels the average of the pushes of the cells around it. The
 // two agree if all cells have six vertices and f is twice AJM's v0.
 //
+// In the active vertex model the cell pushes its centre instead of its vertices.
+//
 // The force does not derive from an energy. It pushes against the substrate
 // and does not enter the junction tensions or the cell stresses. A cell that
 // is being removed does not push.
@@ -27,6 +29,7 @@ namespace webvm
 
       ForcePropulsion() { declare("f", _f); declare("Dr", _Dr); }
       void add_forces(EH eh) override;
+      bool add_centre_forces(Tissue& tissue) override;                 //!< The whole push acts on the centre
       void add_stress(Tissue&) override { }
       double energy(Tissue&, FH) override { return 0.0; }
       void advance(Tissue& tissue, double dt, RNG& rng) override;      //!< Turn the directions

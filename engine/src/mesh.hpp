@@ -92,6 +92,7 @@ namespace webvm
       FH merge(const std::vector<FH>& region, FaceKind kind, std::string& reason);
       VH insert_vertex(HE he, double s);
       FH connect(HE a, HE b);
+      int rewire(const std::vector<FH>& cells, const std::vector<Vec>& points, const std::vector<std::vector<int>>& polygons);
 
       // Geometry
       void shear(double strain);
@@ -734,6 +735,159 @@ namespace webvm
     old->nsides = count_sides(old);
     update_geometry(fresh);
     update_geometry(old);
+    return fresh;
+  }
+
+  // --------------------------------------------------------------- starting over
+
+  //! Give the cells of a periodic tissue other contacts: polygons[k] is that of cells[k], as in build().
+  /*! Cells that are not listed disappear. The others keep their ids and data,
+   *  and so do the junctions between cells that are neighbours before and
+   *  after. If the polygons do not fit together this throws, and nothing has
+   *  changed. Returns the number of junctions between cells that were not
+   *  neighbours before.
+   */
+  template<typename Property>
+  int Mesh<Property>::rewire(const std::vector<FH>& cells, const std::vector<Vec>& points, const std::vector<std::vector<int>>& polygons)
+  {
+    struct Side
+    {
+      int cell, from, to, pair = -1, edge = -1;
+    };
+    std::vector<Side> sides;
+    std::map<std::pair<int, int>, int> directed;
+    if (!_box.periodic() || cells.size() != polygons.size())
+      throw std::invalid_argument("These are not the polygons of this tissue.");
+    for (std::size_t k = 0; k < cells.size(); k++)
+    {
+      const int n = static_cast<int>(polygons[k].size());
+      if (n < 3)
+        throw std::invalid_argument("A cell needs at least three vertices.");
+      for (int j = 0; j < n; j++)
+      {
+        const int a = polygons[k][j], b = polygons[k][(j + 1) % n];
+        if (a < 0 || b < 0 || a >= static_cast<int>(points.size()) || b >= static_cast<int>(points.size()) || a == b)
+          throw std::invalid_argument("A cell refers to a vertex that does not exist.");
+        if (!directed.emplace(std::make_pair(a, b), static_cast<int>(sides.size())).second)
+          throw std::invalid_argument("Two cells use the same side of a junction.");
+        Side side;
+        side.cell = cells[k].idx();
+        side.from = a;
+        side.to = b;
+        sides.push_back(side);
+      }
+    }
+    for (Side& side : sides)
+    {
+      auto other = directed.find(std::make_pair(side.to, side.from));
+      if (other == directed.end())
+        throw std::invalid_argument("A periodic tissue cannot have an open side.");
+      side.pair = other->second;
+    }
+    if (2*points.size() + 2*cells.size() != sides.size())
+      throw std::invalid_argument("The cells do not form a single connected sheet.");
+
+    // Junctions that stay keep their places in the arrays.
+    std::map<std::pair<int, int>, int> known;
+    std::set<int> spare;
+    for (EH eh : edges())
+    {
+      const int a = eh->he()->face().idx(), b = eh->he()->pair()->face().idx();
+      if (!known.emplace(std::minmax(a, b), eh.idx()).second)
+        spare.insert(eh.idx());                        // in a small box two cells can meet twice
+    }
+    for (std::size_t k = 0; k < sides.size(); k++)
+    {
+      if (sides[k].edge >= 0)
+        continue;
+      Side &one = sides[k], &two = sides[one.pair];
+      auto old = known.find(std::minmax(one.cell, two.cell));
+      if (old == known.end())
+        continue;
+      one.edge = two.edge = old->second;
+      known.erase(old);
+    }
+    for (const auto& left : known)
+      spare.insert(left.second);
+
+    std::vector<int> corners;
+    for (VH vh : vertices())
+      corners.push_back(vh.idx());
+    while (corners.size() < points.size())
+    {
+      _vertices.emplace_back();
+      _vertices.back().id = static_cast<int>(_vertices.size()) - 1;
+      corners.push_back(_vertices.back().id);
+    }
+    for (; corners.size() > points.size(); corners.pop_back())
+      erase(vertex(corners.back()));
+    for (std::size_t k = 0; k < points.size(); k++)
+    {
+      vertex(corners[k])->r = _box.wrap(points[k]);
+      vertex(corners[k])->fixed = false;
+    }
+    std::set<int> staying;
+    for (FH fh : cells)
+      staying.insert(fh.idx());
+    for (FH fh : faces())
+      if (!staying.count(fh.idx()))
+        erase(fh);
+
+    int fresh = 0;
+    std::vector<int> half(sides.size(), -1);           // the half-edge of every side
+    for (std::size_t k = 0; k < sides.size(); k++)
+    {
+      Side& side = sides[k];
+      if (half[k] >= 0)
+        continue;
+      if (side.edge >= 0)
+      {
+        HE he = edge(side.edge)->he();
+        if (he->face().idx() != side.cell)
+          he = he->pair();
+        half[k] = he.idx();
+        half[side.pair] = he->pair().idx();
+        continue;
+      }
+      fresh++;
+      EH eh;
+      if (spare.empty())
+      {
+        HE one = add_halfedge(), two = add_halfedge();
+        eh = add_edge(one, two);
+      }
+      else
+      {
+        eh = edge(*spare.begin());
+        spare.erase(spare.begin());
+        eh->uid = _next_uid++;
+        eh->data() = typename Property::EdgeProperty();
+        eh->he()->data() = eh->he()->pair()->data() = typename Property::HEProperty();
+      }
+      half[k] = eh->he().idx();
+      half[side.pair] = eh->he()->pair().idx();
+    }
+    for (int left : spare)
+      erase(edge(left));
+
+    std::size_t k = 0;
+    for (std::size_t c = 0; c < cells.size(); c++)
+    {
+      FH fh = cells[c];
+      const std::size_t first = k, n = polygons[c].size();
+      for (; k < first + n; k++)
+      {
+        HE he = halfedge(half[k]);
+        he->from() = vertex(corners[sides[k].from]);
+        he->to() = vertex(corners[sides[k].to]);
+        he->face() = fh;
+        he->from()->he() = he;
+        link(he, halfedge(half[first + (k - first + 1) % n]));
+      }
+      fh->he() = halfedge(half[first]);
+      fh->nsides = static_cast<int>(n);
+    }
+    update_geometry();
     return fresh;
   }
 

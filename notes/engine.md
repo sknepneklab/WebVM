@@ -16,6 +16,34 @@ A wound has no energy. Its margin feels only the cells behind it, and a line ten
 
 **Signs.** A positive junction tension pulls the two ends together. Stress is positive if tensile, pressure is −½ of its trace.
 
+## Moving cell centres
+
+In a periodic tissue the centres of the cells can move instead of the vertices (`setModel('centres')`). This is the active vertex model of Barton, Henkes, Weijer and Sknepnek, [PLoS Comput. Biol. 13, e1005569 (2017)](https://doi.org/10.1371/journal.pcbi.1005569), also known as the self-propelled Voronoi model of Bi, Yang, Marchetti and Manning, [Phys. Rev. X 6, 021011 (2016)](https://doi.org/10.1103/PhysRevX.6.021011). Each cell is the Voronoi polygon of its centre, so a vertex is the centre of the circle through the centres of its three cells. The energy, the tensions, the stresses and the mesh are those of the vertex model. The forces on the vertices are carried over to the centres with the chain rule:
+
+F_c = Σ_v (∂r_v/∂r_c)ᵀ f_v + f n_c + noise, ζ dr_c/dt = F_c
+
+- **Friction and push.** ζ is the friction of a whole cell, and the push acts on the centre. A tissue whose cells all push the same way moves with v0 = f/ζ, twice as fast as with vertices for the same f. The page allows for this, so v0 means the same in both models.
+- **Neighbours.** After each step every junction is tested: if the circle through three centres contains the centre of the fourth cell, the junction has passed through length zero, and it flips. This is repeated until no junction has to flip. If a triangle has turned over, or a flip is impossible, all contacts are worked out from scratch. Cells keep their ids, and junctions that are still there keep theirs and their myosin. The lengths for T1s have no meaning here.
+- **Close centres.** Nothing in the energy keeps two centres apart. If cells are soft and push hard, two can come very close, and since the force between them grows as one over their distance, the time step is then shortened: no centre moves by more than 0.05 cell sizes in one step. A step shorter than a hundredth of the time step is not taken, and the run stops. The force `repulsion` keeps centres apart, U = k/2 (range − r)² for r < range, as in the paper. It is off by default. With k = 5 and a range of 0.4 cell sizes the mean shape index changed by at most 0.015, for p0 between 3.6 and 4.0 and v0 up to 1.
+- **Changing over.** A new tissue starts as a vertex model. When the centres take over, each cell becomes the Voronoi polygon of its centroid. Only right after `create` the polygons stay as they are, because the points they were made from are known. Vertices take over without any change.
+- **What works.** Self-propulsion, active stress, myosin, noise, growth, division, removal, `relax`, flow and deformation. A removed cell shrinks and then vanishes at once, and its neighbours take its place.
+- **What does not.** Open tissues, wounds, cutting, fusing, driven junctions, wet friction and shear are refused. A tissue keeps at least 16 cells.
+
+**Rest.** Cells want an area and a perimeter: two conditions for each. There are four coordinates per cell if the vertices move, but only two if the centres do. Sussman and Merkel, [Soft Matter 14, 3397 (2018)](https://doi.org/10.1039/c7sm02127e), traced back to this balance that the model with centres has no unjamming transition at zero temperature. The example on the page shows it. With k_A = k_P = 1, nine tissues each of 100 and of 200 cells were relaxed for up to 30000 iterations. Those with an energy per cell below 1e-8 count as at zero:
+
+| p0 | At zero, vertices (100, 200 cells) | At zero, centres | Median energy per cell, centres (100, 200 cells) |
+|---|---|---|---|
+| 3.85 | 4, 2 of 9 | none | 2.5e-5, 3.2e-5 |
+| 3.9 | 6, 1 | none | 5.1e-6, 5.0e-6 |
+| 3.95 | 5, 1 | none | 5.6e-6, 6.5e-6 |
+| 4.0 to 4.2 | all | none | 1.1e-5 to 1.1e-4 |
+
+At p0 = 3.6 both models keep about 0.04. Between 3.85 and 4 the vertex model depends on the tissue, and large tissues reach zero less often. The reason is cells with four sides. Their shape index cannot be below 4, that of a square, so each of them keeps some energy, at p0 = 3.9 about 0.002. In 35 of 36 tissues that were checked, the energy left was that of the four-sided cells they had, to within 6%. The other one kept 2.6e-6 without such a cell.
+
+Without the area term (k_A = 0) there is one condition per cell, and four-sided cells can fulfil it by shrinking. Both models then reach zero from p0 = 3.85 on (five tissues of 100 cells).
+
+**Checks.** `test_centres.cpp` compares forces and stresses with the energy and the polygons with a triangulation from scratch, also after many flips. `tools/compare_with_samos.py` starts SAMoS, the code of the paper, from the same centres. Positions, areas, perimeters, forces and stresses agreed to 1e-13, also after 500 steps with 65 changes of neighbours. In long runs with a push the mean shape index agreed to 0.001. The angle of the push spreads with ⟨Δθ²⟩ = ν t in SAMoS, so its `nu` is 2 Dr.
+
 ## Wet friction
 
 Cells that rub against each other drag their neighbours along. The velocities v of the vertices then solve D v = F, where F are the forces and D collects four kinds of friction:
@@ -201,11 +229,12 @@ const { Engine } = await createWebVM();
 const engine = new Engine();
 
 engine.create({ boundary: 'periodic', cells: 400, cellArea: 1, seed: 1 });
+engine.setModel('vertices');                   // or 'centres'
 engine.setTarget(0, 1.0, 3.7);                 // cell type, A0, p0
 engine.setForce('area', 'k', 0, 1.0);          // force, parameter, cell type, value
 engine.setForce('perimeter', 'k', 0, 1.0);
 engine.setForce('margin', 'wound', 0, 0.5);
-engine.setForce('propulsion', 'f', 0, 0.8);    // force per cell; v0 = f/(2 friction)
+engine.setForce('propulsion', 'f', 0, 0.8);    // force per cell; v0 = f/(2 friction), or f/friction if the centres move
 engine.setForce('propulsion', 'Dr', 0, 0.5);
 engine.setForce('nematic', 'zeta', 1, -1.0);   // active stress of cells of type 1
 engine.setDynamics(0.01, 1.0, 0.0);            // time step, friction, noise
@@ -221,7 +250,9 @@ const tension = engine.junctionValues('tension');
 - Creating a tissue resets A0, p0 and the flip lengths, but keeps the stiffnesses and the time step.
 - Arrays are views of the engine's memory, valid until the next call. Copy them to keep them.
 - `connectivity()` changes only when `connectivityVersion()` does.
-- `create`, `setTarget`, `setForce`, `setWet`, `setFlips` and all changes by hand return an empty string, or the reason why they refused. If only a part could be done, they return an empty string and `message()` has a remark.
+- `centres()` gives the centroids. If the centres of the cells move, `seeds()` gives the points that move; otherwise it is empty.
+- `setForce('repulsion', …)` has the parameters `k` and `range`, a length. It acts only between moving centres.
+- `create`, `setModel`, `setTarget`, `setForce`, `setWet`, `setFlips` and all changes by hand return an empty string, or the reason why they refused. If only a part could be done, they return an empty string and `message()` has a remark.
 - Cell quantities: `area`, `perimeter`, `shape`, `pressure`, `shear`, `energy`, `speed`, `direction`, `sides`, `type`, `myosin`, `alignment` (how clear the axis of the active stress is, 0 to 1), `divergence`, `rotation`. Junction quantities: `length`, `tension`, `myosin` (the mean of both sides).
 - `cellVectors(name)` gives x and y per cell for `direction` (the unit vector n) and `velocity`. Velocities and speeds are those of the cell centre, averaged over the last steps of `run`, at most ten.
 
@@ -241,7 +272,7 @@ For active cells, flow and deformation:
 | `shapeOrder(radius)` | For each cell the real and the imaginary part of q_p exp(ipϑ_p), for p = 2 to 6. With a radius above 0 the average over the circle around its centre. NaN for wounds |
 | `orderDecay()` | Rows of a radius and the mean of \|Q_p\| for p = 2 to 6 |
 
-`state()` gives everything another program needs to go on, in full precision: `r` and `fixed` per vertex; `kind` (0 cell, 1 wound, 2 outside), `type`, `A0`, `P0` and `direction` per face; `start` and `vertices` as in `connectivity()`, but with vertices counted without gaps; `myosin` per side.
+`state()` gives everything another program needs to go on, in full precision: `r` and `fixed` per vertex; `kind` (0 cell, 1 wound, 2 outside), `type`, `A0`, `P0` and `direction` per face; `start` and `vertices` as in `connectivity()`, but with vertices counted without gaps; `myosin` per side. `seed` has the centres that move, two numbers per face, or is empty.
 
 For shear:
 

@@ -3,7 +3,7 @@
 import { EXAMPLES } from '../../examples/index.js';
 import { P_NAMES, PS, showsOrder } from '../order.js';
 import { REFERENCES } from '../references.js';
-import { shearMode, usesMyosin } from '../scene.js';
+import { movesCentres, shearMode, usesMyosin } from '../scene.js';
 import { CELL_QUANTITIES, JUNCTION_QUANTITIES, shownQuantity } from '../view/colour.js';
 import { TENSORS } from '../view/fields.js';
 import { controls, live, metrics } from './controls.js';
@@ -20,8 +20,17 @@ export function panels(app) {
   // ---------------------------------------------------------------- Tissue
   function tissue(panel) {
     const { tissue: t } = app.scene, open = t.boundary === 'open', disc = open && t.shape === 'disc';
-    const box = t.sizeBy === 'box';
-    panel.append(
+    const box = t.sizeBy === 'box', centres = movesCentres(app.scene);
+    panel.append(...[
+      section('Model',
+        !open && choice('model', 'moves', 'What moves', [['vertices', 'Vertices'], ['centres', 'Cell centres']]),
+        h('p', { class: 'help-text' }, open ? 'In an open tissue the vertices move. Cell centres can only move in a periodic one.'
+          : centres ? 'The active vertex model, also called the self-propelled Voronoi model. Each cell is the region closer to its centre than to any other centre.'
+            : 'The vertex model. Vertices are the points where three cells meet.'),
+        centres && [
+          slider('model', 'repulsion', 'Repulsion between centres', { min: 0, max: 20, step: 0.5, hint: 'Useful for soft cells that push hard. Their centres can come very close, and the run then slows down.' }),
+          app.scene.model.repulsion > 0 && slider('model', 'range', 'Range of the repulsion', { min: 0.1, max: 0.8, step: 0.05, hint: 'In units of the cell size.' }),
+        ]),
       section('Tissue',
         choice('tissue', 'boundary', 'Boundary', [['periodic', 'Periodic'], ['open', 'Open']]),
         open && choice('tissue', 'shape', 'Outline', [['disc', 'Disc'], ['rectangle', 'Rectangle']]),
@@ -57,11 +66,12 @@ export function panels(app) {
           const { p0: p, A0: a } = app.scene.mechanics, real = (p * Math.sqrt(a)) / Math.sqrt(s.meanArea);
           const ratio = a / s.meanArea;
           const squeeze = ratio > 1.005 ? 'cells want to be larger than they are' : ratio < 0.995 ? 'cells want to be smaller than they are' : 'cells have the area they want';
-          return `P₀/√⟨A⟩ = ${real.toFixed(3)}: ${real < 3.81 ? 'rigid side' : 'fluid side'} of 3.81; ${squeeze}.`;
+          const side = real < 3.81 ? (centres ? 'stiff' : 'rigid') : centres ? 'soft' : 'fluid';         // with moving centres there is no sharp transition at rest
+          return `P₀/√⟨A⟩ = ${real.toFixed(3)}: ${side} side of 3.81; ${squeeze}.`;
         })),
         slider('mechanics', 'kA', `Area stiffness ${kA}`, { min: 0, max: 10, step: 0.05 }),
         slider('mechanics', 'kP', `Perimeter stiffness ${kP}`, { min: 0, max: 10, step: 0.05 })),
-      !open && shearSection(),
+      !open && !centres && shearSection(),
       section('Self-propulsion',
         slider('activity', 'v0', app.scene.wet.enabled ? `Push ${v0}` : `Speed ${v0}`, { min: 0, max: 1, step: 0.01, hint: `Every cell pushes itself along a direction of its own. ${app.scene.wet.enabled ? `The force is 2${v0}. How fast the cells get depends on the friction.` : 'If all of them push the same way, the tissue moves with this speed.'}` }),
         slider('activity', 'Dr', `Turning rate ${Dr}`, { min: 0, max: 3, step: 0.05, hint: `Directions turn at random. A cell forgets where it was heading after a time of about 1/${Dr}.` }),
@@ -74,7 +84,7 @@ export function panels(app) {
       activeStress(),
       ...(usesMyosin(app.scene) ? [myosin()] : []),
       frictionSection(),
-      section('Edges',
+      !centres && section('Edges',
         open && checkbox('mechanics', 'holdOutline', 'Hold the outline in place'),
         slider('mechanics', 'woundTension', 'Line tension around wounds', { min: 0, max: 5, step: 0.05, hint: 'Acts like a purse string that pulls a wound shut.' }),
         open && slider('mechanics', 'outlineTension', 'Line tension of the outline', { min: 0, max: 5, step: 0.05 })),
@@ -83,8 +93,8 @@ export function panels(app) {
         slider('growth', 'rate', 'Growth rate', { min: 0.01, max: 1, step: 0.01, hint: 'Change of the preferred area per unit time, in units of <i>A</i><sub>0</sub>. Removed cells shrink at the same rate.' }),
         slider('growth', 'step', 'Grow by this factor', { min: 1.05, max: 3, step: 0.05, hint: 'For each click with the tool.' })),
       !app.scene.wet.enabled && section('Noise',
-        slider('dynamics', 'noise', 'Strength of the noise <i>T</i>', { min: 0, max: 0.05, step: 0.0005, hint: 'Shakes every vertex. A free vertex would diffuse with constant <i>T</i>/<i>ζ</i>.' })),
-    );
+        slider('dynamics', 'noise', 'Strength of the noise <i>T</i>', { min: 0, max: 0.05, step: 0.0005, hint: `Shakes every ${centres ? 'cell centre. A free one' : 'vertex. A free vertex'} would diffuse with constant <i>T</i>/<i>ζ</i>.` })),
+    ].filter(Boolean));
   }
 
   function shearSection() {
@@ -129,10 +139,20 @@ export function panels(app) {
     return element;
   }
 
+  /** Starts or stops the comparison of the two models at rest. */
+  function restButton() {
+    const element = h('div', { class: 'action-row action-row--single' });
+    const draw = () => element.replaceChildren(app.rest.measuring ? button('Stop measuring', () => app.rest.stop())
+      : button('Compare the two models', () => app.try(() => app.rest.measure())));
+    draw();
+    app.on('rest', draw);
+    return element;
+  }
+
   function frictionSection() {
     const { wet } = app.scene;
     return section('Friction',
-      choice('wet', 'enabled', 'Cells rub against', [[false, 'The surface'], [true, 'Each other']]),
+      !movesCentres(app.scene) && choice('wet', 'enabled', 'Cells rub against', [[false, 'The surface'], [true, 'Each other']]),
       !wet.enabled && slider('dynamics', 'friction', 'Friction with the surface <i>ζ</i>', { min: 0.1, max: 10, step: 0.1 }),
       wet.enabled && [
         slider('wet', 'contact', 'Between neighbours <i>ζ</i><sub>c</sub>', { min: 0, max: 10, step: 0.1, hint: 'Resists cells that slide past each other.' }),
@@ -185,6 +205,7 @@ export function panels(app) {
         slider('view', 'lineWidth', 'Width of junctions', { min: 0, max: 3, step: 0.1 }),
         checkbox('view', 'trails', 'Paths of cell centres'),
         checkbox('view', 'centres', 'Cell centres'),
+        checkbox('view', 'links', 'Lines between the centres of neighbours'),
         checkbox('view', 'region', 'Outline of the active region'),
         select('view', 'arrows', 'Arrows on cells', [['none', 'None'], ['direction', 'Direction of the push'], ['velocity', 'Velocity']]),
         app.scene.tissue.boundary === 'periodic' && checkbox('view', 'box', 'Periodic box'),
@@ -282,6 +303,8 @@ export function panels(app) {
         key === 'moduli' && h('p', { class: 'help-text' }, app.shear.theory() ? 'Points are measured, lines are the theory for a honeycomb. Grey points are from the settings before.' : 'Grey points are from the settings before.'),
         key === 'moduli' && sweepButton(),
         key === 'pair' && independence(),
+        spec.about && h('p', { class: 'help-text' }, spec.about),
+        key === 'rest' && restButton(),
         key === 'decay' && h('p', { class: 'help-text', html: 'If neighbours pointed in unrelated directions, the lines would fall like 1/<i>R</i>. For <i>p</i> = 3 and 5 they fall faster, because the two cells at a side cancel each other there.' }),
         key === 'msd' && h('div', { class: 'action-row action-row--single' }, button('Start measuring from now', () => app.measureAgain()))));
       show(graph.element, () => spec.fill(graph, app));
@@ -290,12 +313,13 @@ export function panels(app) {
 
   // -------------------------------------------------------------- Numerics
   function numerics(panel) {
+    const centres = movesCentres(app.scene);
     panel.append(
       section('Time',
         slider('dynamics', 'stepsPerFrame', 'Steps per frame', { min: 1, max: 100, step: 1, hint: 'How fast the simulation runs on screen.' }),
         slider('dynamics', 'dt', 'Time step Δ<i>t</i>', { min: 0.001, max: 0.05, step: 0.001, hint: 'Has to be shorter for stiffer or larger cells. The run stops if it is too long.' }),
         h('p', { class: 'help-text' }, 'Friction is on the Tissue tab.')),
-      section('T1 transitions',
+      centres ? section('T1 transitions', h('p', { class: 'help-text' }, 'Nothing has to be set. A junction flips when its length reaches zero, because the cells then have other neighbours.')) : section('T1 transitions',
         checkbox('flips', 'enabled', 'Short junctions flip'),
         slider('flips', 'minLength', 'Flip below this length', { min: 0.005, max: 0.1, step: 0.005 }),
         slider('flips', 'newLength', 'Length after the flip', { min: 0.01, max: 0.2, step: 0.005 }),
@@ -320,9 +344,10 @@ export function panels(app) {
       },
     });
     const remarks = h('div', { class: 'help-text', role: 'status' });
-    const forAJM = async (what) => {
-      const list = await app.saveForAJM(what);
-      remarks.replaceChildren(...(list.length ? [h('p', {}, 'What will be different in AJM:'), h('ul', {}, ...list.map((text) => h('li', {}, text)))] : []));
+    const { name } = app.partner;
+    const forPartner = async (what) => {
+      const list = await app.saveForPartner(what);
+      remarks.replaceChildren(...(list.length ? [h('p', {}, `What will be different in ${name}:`), h('ul', {}, ...list.map((text) => h('li', {}, text)))] : []));
     };
     const scene = () => JSON.stringify({ ...app.scene, id: 'free' }, null, 2);
     const group = (title, text, ...children) => h('section', { class: 'panel-section' }, h('h2', {}, title),
@@ -333,8 +358,8 @@ export function panels(app) {
         button('Save settings', () => download('vertex-model-scene.json', scene(), 'application/json')), button('Load settings', () => input.click())),
       group('Data', 'Tables in CSV format: one row per cell as it is now, or one row per recorded instant. Tensors are averaged over the squares set on the Display tab.',
         button('Cells', () => app.saveCells()), button('Time series', () => app.saveHistory()), button('Tensors', () => app.saveTensors())),
-      group('Go on with AJM', 'The tissue as it is now as a JSON file that AJM reads, and a Python script that runs it in AJM with the present settings. Keep both in one folder.',
-        button('Tissue', () => forAJM('tissue')), button('Run script', () => forAJM('script'))),
+      group(`Go on with ${name}`, `The ${movesCentres(app.scene) ? 'cell centres as they are' : 'tissue as it is'} now as a JSON file that ${name} reads, and a Python script that runs it in ${name} with the present settings. Keep both in one folder.`,
+        button('Tissue', () => forPartner('tissue')), button('Run script', () => forPartner('script'))),
       remarks, input, message,
       h('section', { class: 'panel-section' }, h('h2', {}, 'Settings now'),
         h('textarea', { readonly: true, 'aria-label': 'Settings as JSON', spellcheck: 'false' }, scene())),
@@ -366,6 +391,10 @@ export function panels(app) {
       rich('p', `${A0} need not equal the area the cells really have. If it does not, a confined tissue is <b>frustrated</b>: it stays under pressure or tension.`),
       rich('p', '<i>ζ</i> d<b>r</b><sub><i>i</i></sub>/d<i>t</i> = −∂<i>E</i>/∂<b>r</b><sub><i>i</i></sub> + push + noise', { class: 'equation' }),
       rich('p', 'Inertia plays no role on the scale of a cell. Every vertex moves with a velocity proportional to the force on it.'),
+      h('h3', {}, 'Moving cell centres'),
+      rich('p', 'In a periodic tissue the <b>centres of the cells</b> can move instead of the vertices. A cell is then the region that is closer to its centre than to any other, its <b>Voronoi polygon</b>. A vertex is the centre of the circle through the centres of its three cells. This is the <b>active vertex model</b>, also called the self-propelled Voronoi model.'),
+      rich('p', '<i>ζ</i> d<b>r</b><sub><i>c</i></sub>/d<i>t</i> = −∂<i>E</i>/∂<b>r</b><sub><i>c</i></sub> + push + noise', { class: 'equation' }),
+      rich('p', 'The energy is the same as above. The force on a centre collects the forces on the vertices around it, each weighted by how much this vertex moves with the centre. A push acts on the centre directly, and <i>ζ</i> is the friction of a whole cell. Cells change neighbours by themselves: a junction flips when its length reaches zero.'),
       h('h3', {}, 'Friction'),
       rich('p', 'Above, every vertex rubs against a surface that does not move. A flow then fades away close to where it is driven. In many tissues cells rub mostly against <b>each other</b>, and one that moves drags its neighbours along. The velocities <b>v</b> of all vertices are then coupled:'),
       rich('p', '<i>ζ</i> <b>v</b><sub><i>i</i></sub> + Σ<sub>pairs of cells</sub> <i>ζ</i><sub>c</sub> (<b>V</b> − <b>V</b>′) + Σ<sub>junctions</sub> <i>ζ</i><sub>s</sub> (<b>v</b><sub><i>i</i></sub> − <b>v</b><sub><i>j</i></sub>) + Σ<sub>cells</sub> <i>η</i> (<b>v</b><sub><i>i</i></sub> − <b>V</b>) = <b>F</b><sub><i>i</i></sub>', { class: 'equation' }),
@@ -375,7 +404,7 @@ export function panels(app) {
       rich('p', 'In each time step all vertices are first moved along with the box. Then they respond to the forces. Friction with the surface is therefore friction with a surface that is sheared as well. The <b>shear stress</b> <i>σ</i> is the mean over all cells by area. Without friction between cells, it is the change of the energy with the strain, per area.'),
       h('h3', {}, 'Self-propulsion'),
       rich('p', `Cells can crawl over the surface they sit on. Each cell has a direction <b>n</b> and pushes itself along it with a force <i>f</i> <b>n</b>, shared equally by its vertices. A vertex feels the pushes of all cells around it.`),
-      rich('p', `<i>f</i> = 2<i>ζ</i>${v0}, because a tissue has two vertices for every cell. With wet friction <i>f</i> = 2${v0}. The angle of <b>n</b> diffuses with the constant ${Dr}. The push does not come from an energy: it is work done by the cells.`),
+      rich('p', `<i>f</i> = 2<i>ζ</i>${v0}, because a tissue has two vertices for every cell. With wet friction <i>f</i> = 2${v0}. If the cell centres move, <i>f</i> = <i>ζ</i>${v0}. The angle of <b>n</b> diffuses with the constant ${Dr}. The push does not come from an energy: it is work done by the cells.`),
       h('h3', {}, 'Active stress'),
       rich('p', 'Cells can also pull or push on their neighbours along an axis of their own. The axis follows from the sides of the cell. With <b>t</b> for the direction of a side and <i>w</i> for its weight,'),
       rich('p', '<b>Q</b> = Σ<sub>sides</sub> <i>w</i> <b>t</b>⊗<b>t</b> / Σ<sub>sides</sub> <i>w</i> − ½ <b>1</b>', { class: 'equation' }),

@@ -57,6 +57,10 @@ namespace webvm
        */
       virtual void add_forces(EH eh) = 0;
 
+      //! In the active vertex model a term can act on the centres of cells instead. Then this returns true, and adds the forces.
+      virtual bool add_centre_forces(Tissue&) { return false; }
+      bool centres = false;                              //!< Is it the active vertex model? Set by ForceCompute
+
       //! Add this term to the stress of every cell.
       virtual void add_stress(Tissue& tissue) = 0;
 

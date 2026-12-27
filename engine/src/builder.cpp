@@ -101,6 +101,8 @@ namespace webvm
                                                        : random(spec.cells, spec.cell_area, spec.aspect, spec.relax, rng);
     const Tessellation t = voronoi(s.r, s.lx, s.ly);
     tissue.build(t.points, t.polygons, Box(s.lx, s.ly));
+    for (FH fh : tissue.faces())
+      fh->data().centre = s.r[fh.idx()];
   }
 
   void build_open(Tissue& tissue, const TissueSpec& spec, RNG& rng)

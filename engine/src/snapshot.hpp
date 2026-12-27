@@ -31,6 +31,7 @@ namespace webvm
 
     std::vector<float> positions;                     //!< x, y of every vertex id; ids no longer in use keep their last place
     std::vector<float> centres;                       //!< x, y per cell
+    std::vector<float> seeds;                         //!< The points that move if the centres of cells do (see centre_model.hpp), x, y per cell; empty otherwise
 
     void update_connectivity(Simulation& sim);
     void update_positions(Simulation& sim);
@@ -83,6 +84,7 @@ namespace webvm
       std::vector<std::int32_t> kind, type;                //!< Per face: 0 cell, 1 wound, 2 outside
       std::vector<std::int32_t> start, vertices;           //!< As cell_start and cell_vertices
       std::vector<double> A0, P0, direction;               //!< Per face; the direction of the push as x, y
+      std::vector<double> seed;                            //!< Per face, x and y of the point that moves; only if the centres of cells move
       std::vector<double> myosin;                          //!< Per side, in the order of vertices
     };
     static void state(Simulation& sim, State& out);

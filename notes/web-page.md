@@ -13,11 +13,11 @@ The engine runs in a Web Worker, so the page stays responsive however large the 
 | `order.js` | The order of cell shapes, for the page and the worker |
 | `box.js` | The periodic box, which may be tilted |
 | `scene.js` | All settings, their defaults and limits. Exported files have this format too |
-| `ajm.js` | The tissue as a JSON file for AJM and the Python script to run it |
+| `ajm.js`, `samos.js` | The tissue as a JSON file for AJM or SAMoS and the Python script to run it |
 | `view/` | Drawing: WebGL for cells and junctions, a second canvas on top for marks and tools. `fields.js` draws the flow, the bars and the stars |
 | `tools/` | The tools in the toolbar |
 | `ui/` | Panels, legends, graphs, icons |
-| `experiments/` | The driven T1, and the curves and moduli of sheared tissue |
+| `experiments/` | The driven T1, the curves and moduli of sheared tissue, and the energy at rest in both models |
 | `main.js` | Puts the page together: top bar, toolbar, cards, keys |
 
 ## GitHub Pages
@@ -46,6 +46,12 @@ GitHub serves the folder `docs` of the branch `main` at <https://sknepneklab.git
 The card of the selection has the same actions for all selected cells. It also makes cells active or passive. Other keys: Space runs and pauses, the full stop makes a few steps, 0 shows the whole tissue, Delete removes selected cells or cuts a selected junction, Escape gives up a stroke, then the tool, then the selection.
 
 Removing, growing and flipping take time, so they need a running simulation. The other changes happen at once.
+
+## What moves
+
+The first setting on the Tissue tab says what moves, the vertices or the cell centres (`model.moves` in a scene). It acts at once on the tissue on screen, so the two can be compared from the same start. Whatever makes no sense for moving centres is hidden or refused with a reason: `#clash` in `app.js` has the rules for settings, `available` of a tool those for tools, and `readScene` checks files. An open tissue always has moving vertices.
+
+`experiments/rest.js` measures the energy at rest against p0 in both models. The worker relaxes 162 small tissues of its own for this, one after the other, so the page stays responsive and the tissue on screen does not change. Each gets up to 10000 iterations without a break; with 3000 some vertex tissues are not at rest yet at p0 = 4.2. The graph shows every tissue, because between p0 = 3.85 and 4 they differ (see [the notes on the engine](engine.md#moving-cell-centres)).
 
 ## Shear
 
@@ -80,11 +86,21 @@ A sheared tissue goes on being sheared, except with wet friction and in step-by-
 
 The page and the script list what AJM does differently for the tissue at hand. [How WebVM differs from AJM](ajm-differences.md) has the details and the checks. A script with viscous stress in the feedback stops if AJM is too old to know the option `myosin_stress`.
 
+## Going on with SAMoS
+
+If the cell centres move, the Export tab writes the same two files for SAMoS and its Python module:
+
+```bash
+PYTHONPATH=<SAMoS>/python python3 vertex-model-centres-samos-run-t400.0.py --time 100 --every 5 --output results
+```
+
+The JSON file has the centres, directions and preferred areas. The script sets up the energy, the repulsion, the push, friction and noise. Active stress is left out, and all cells get the same P0. `tools/test_samos_export.py` runs exported files and compares: after 350 to 1000 steps without random numbers the centres differed by less than 1e-11.
+
 ## Adding things
 
 - **A tool:** write an object like those in `tools/` and add it to the list in `tools/index.js`, where its parts are described.
 - **An example:** copy a file in `docs/examples`, change it and add it to `examples/index.js`. It contains the settings that differ from the defaults and the text of the guide.
-- **A setting:** add its default and limits to `scene.js`, a control to `ui/panels.js`, and pass it on in `applySettings` in `worker.js`. If it changes the model, `ajm.js` has to know about it too.
+- **A setting:** add its default and limits to `scene.js`, a control to `ui/panels.js`, and pass it on in `applySettings` in `worker.js`. If it changes the model, `ajm.js` and `samos.js` have to know about it too.
 - **A quantity for colouring:** compute it in `snapshot.cpp` in the engine, and describe its name, unit and colours in `view/colour.js`.
 - **Arrows:** `cell_vectors` in `snapshot.cpp` computes them, and `#drawArrows` in `view/viewer.js` draws them.
 - **Bars for a tensor:** compute it in `Snapshot::tensors` in the engine, and add its name to `TENSORS` in `view/fields.js` and to `scene.js`.

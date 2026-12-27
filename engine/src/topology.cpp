@@ -93,6 +93,17 @@ namespace webvm
     return result;
   }
 
+  void Topology::rewire(const std::vector<FH>& cells, const std::vector<Vec>& points, const std::vector<std::vector<int>>& polygons)
+  {
+    const int before = _tissue.num_faces();
+    const int fresh = _tissue.rewire(cells, points, polygons);
+    const int removed = before - _tissue.num_faces();
+    if (removed == 0)
+      _events.t1 += fresh;                             // new neighbours of a gap that was filled are no T1s
+    _events.cells_removed += removed;
+    _version++;
+  }
+
   bool Topology::flip_short_edges()
   {
     bool changed = false;

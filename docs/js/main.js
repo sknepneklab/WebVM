@@ -11,7 +11,7 @@ import { panels } from './ui/panels.js';
 import { Sidebar } from './ui/sidebar.js';
 import { makeTools } from './tools/index.js';
 import { direction, strength } from './order.js';
-import { usesMyosin } from './scene.js';
+import { movesCentres, usesMyosin } from './scene.js';
 import { orderQuantity, shownQuantity } from './view/colour.js';
 
 function start() {
@@ -92,10 +92,11 @@ function toolbar(app) {
     });
   };
   app.on('tool', update);
-  app.on('tissue', () => {
-    if (app.tool.available?.(app)) app.useTool(app.tools[0]);
-    update();
-  });
+  for (const event of ['tissue', 'model'])
+    app.on(event, () => {
+      if (app.tool.available?.(app)) app.useTool(app.tools[0]);
+      update();
+    });
   update();
 }
 
@@ -182,14 +183,14 @@ function overPicture(app) {
       rows = [['total area', format(total)], ['mean area', format(total / cells.length)]];
     } else if (junction >= 0 && j?.id === junction) {
       title = `Junction ${j.id}`;
-      rows = [['length', format(j.length)], ['tension', format(j.tension)], ['', j.refusal || 'Can flip once it is short enough.']];
-      actions = [['cut', 'Cut', edit('cut')], ['fuse', 'Fuse', edit('fuse')], ['flip', 'Flip', edit('flip')]];
+      rows = [['length', format(j.length)], ['tension', format(j.tension)], ['', movesCentres(app.scene) ? 'Flips by itself when its length reaches zero.' : j.refusal || 'Can flip once it is short enough.']];
+      if (!movesCentres(app.scene)) actions = [['cut', 'Cut', edit('cut')], ['fuse', 'Fuse', edit('fuse')], ['flip', 'Flip', edit('flip')]];
     }
     if (cells.length)
       actions = [
-        ['remove', 'Remove', edit('remove')], ['cut', 'Cut', edit('cut')], ['divide', 'Divide', edit('divide', { grow: growth.daughtersGrow })],
+        ['remove', 'Remove', edit('remove')], ...(movesCentres(app.scene) ? [] : [['cut', 'Cut', edit('cut')]]), ['divide', 'Divide', edit('divide', { grow: growth.daughtersGrow })],
         ['grow', 'Grow', edit('resize', { factor: growth.step })], ['shrink', 'Shrink', edit('resize', { factor: 1 / growth.step })],
-        ...(cells.length > 1 ? [['fuse', 'Fuse', edit('fuse')]] : []),
+        ...(cells.length > 1 && !movesCentres(app.scene) ? [['fuse', 'Fuse', edit('fuse')]] : []),
         app.allActive(cells) ? ['calm', 'Make passive', edit('calm')] : ['activate', 'Make active', edit('activate')],
       ];
     const what = `${title}|${actions.map((a) => a[0])}|${growth.step}|${growth.daughtersGrow}`, box = $('inspector');

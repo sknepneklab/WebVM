@@ -10,24 +10,9 @@ import { join } from 'node:path';
 import example from '../docs/examples/streak.js';
 import { ajmRemarks, ajmScript, ajmTissue } from '../docs/js/ajm.js';
 import { readScene, tissueOptions } from '../docs/js/scene.js';
+import { startWorker } from './page_worker.mjs';
 
-const folder = process.argv[2], most = Number(process.argv[3] ?? Infinity), pending = new Map();
-let next = 1, ready;
-const started = new Promise((resolve) => { ready = resolve; });
-globalThis.onmessage = null;
-globalThis.postMessage = (message) => {
-  if (message.type === 'ready') ready();
-  if (message.type !== 'reply') return;
-  const { resolve, reject } = pending.get(message.id);
-  if (message.error) reject(new Error(message.error));
-  else resolve(message.value);
-};
-await import('../docs/js/worker.js');
-await started;
-const send = (type, payload) => new Promise((resolve, reject) => {
-  pending.set(next, { resolve, reject });
-  globalThis.onmessage({ data: { id: next++, type, payload } });
-});
+const folder = process.argv[2], most = Number(process.argv[3] ?? Infinity), send = await startWorker();
 
 const disc = { boundary: 'open', cells: 300, seed: 4 };
 const streak = {

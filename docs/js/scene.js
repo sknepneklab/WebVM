@@ -16,6 +16,9 @@ export function defaultScene() {
       boundary: 'periodic', cells: 300, sizeBy: 'cell', cellArea: 1, aspect: 1, boxX: 20, boxY: 15,
       lattice: 'random', relax: 5, shape: 'disc', seed: 1, settle: false,
     },
+    // What moves: the vertices (the vertex model), or the centres of the cells (the active vertex model, only for periodic
+    // tissues). Centres that are closer than range, in units of the cell size, can be made to repel each other.
+    model: { moves: 'vertices', repulsion: 0, range: 0.4 },
     mechanics: { A0: 1, p0: 3.7, kA: 1, kP: 1, woundTension: 0, outlineTension: 0, holdOutline: false },
     // Self-propulsion acts on all cells. The active stress acts on the active ones: all of them, or a crescent
     // given by two circles, whose sizes are in units of the radius of the tissue.
@@ -31,7 +34,7 @@ export function defaultScene() {
     growth: { daughtersGrow: true, rate: 0.1, step: 1.3 },
     view: {
       cells: 'shape', junctions: 'plain', map: 'viridis', lineWidth: 1, copies: true, box: true, trails: false,
-      centres: false, arrows: 'direction', region: true, flow: 'none', tensors: 'none', square: 3, memory: 5, withShear: false, graph: 'none',
+      centres: false, links: false, arrows: 'direction', region: true, flow: 'none', tensors: 'none', square: 3, memory: 5, withShear: false, graph: 'none',
       p: 2, directors: false, radius: 0,
     },
   };
@@ -43,6 +46,7 @@ export const LIMITS = {
     cells: [7, 5000], cellArea: [0.05, 100], aspect: [0.2, 5], boxX: [2, 1000], boxY: [2, 1000], relax: [0, 100],
     seed: [0, 4294967295],
   },
+  model: { repulsion: [0, 1000], range: [0.05, 1] },
   mechanics: { A0: [0.01, 400], p0: [0, 6], kA: [0, 100], kP: [0, 100], woundTension: [-5, 20], outlineTension: [-5, 20] },
   activity: { v0: [0, 10], Dr: [0, 100], zeta: [-10, 10], outer: [0.05, 1.5], inner: [0, 3], separation: [0, 3] },
   myosin: { tau: [0.1, 1000], shells: [0, 10] },
@@ -56,6 +60,7 @@ export const LIMITS = {
 
 const CHOICES = {
   tissue: { boundary: ['periodic', 'open'], sizeBy: ['cell', 'box'], lattice: ['random', 'hexagonal'], shape: ['disc', 'rectangle'] },
+  model: { moves: ['vertices', 'centres'] },
   activity: { axis: ['shape', 'myosin', 'both'], which: ['all', 'crescent'] },
   myosin: { start: ['x', 'even'] },
   shear: { mode: ['none', 'oscillating', 'steady', 'quasistatic'] },
@@ -67,7 +72,7 @@ const CHOICES = {
     arrows: ['none', 'direction', 'velocity'],
     flow: ['none', 'arrows', 'tracers'],
     tensors: ['none', 'stress', 'active', 'viscous', 'strain', 'rate', 'rearrangement'],
-    graph: ['none', 'energy', 'shape', 'exchanges', 'msd', 'stress', 'moduli', 'barrier', 'wound', 'elongation', ...ORDER_GRAPHS],
+    graph: ['none', 'energy', 'shape', 'exchanges', 'msd', 'stress', 'moduli', 'barrier', 'wound', 'elongation', 'rest', ...ORDER_GRAPHS],
     p: PS,
   },
 };
@@ -81,7 +86,7 @@ export function readScene(source) {
   if (source.version !== VERSION) throw new Error(`Version ${source.version} of the scene format is not supported.`);
   const scene = defaultScene();
   for (const key of ['id', 'label']) if (typeof source[key] === 'string') scene[key] = source[key].slice(0, 120);
-  for (const group of ['tissue', 'mechanics', 'activity', 'myosin', 'dynamics', 'wet', 'shear', 'flips', 'growth', 'view']) {
+  for (const group of ['tissue', 'model', 'mechanics', 'activity', 'myosin', 'dynamics', 'wet', 'shear', 'flips', 'growth', 'view']) {
     const given = source[group] ?? {};
     if (typeof given !== 'object') throw new Error(`"${group}" is not a group of settings.`);
     for (const [key, value] of Object.entries(given)) {
@@ -96,8 +101,13 @@ export function readScene(source) {
       scene[group][key] = value;
     }
   }
+  if (movesCentres(scene) && (scene.tissue.boundary !== 'periodic' || scene.shear.mode !== 'none' || scene.wet.enabled))
+    throw new Error('Cell centres can only move in a periodic tissue, without shear and without friction between cells.');
   return scene;
 }
+
+/** Is this the active vertex model, in which the centres of the cells move and the vertices follow? */
+export const movesCentres = ({ model }) => model.moves === 'centres';
 
 /** Do the cells use myosin at all? They do if it gives the active stress its axis. */
 export const usesMyosin = ({ activity }) => activity.axis !== 'shape';

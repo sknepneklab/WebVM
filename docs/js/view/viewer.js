@@ -238,6 +238,7 @@ export class Viewer {
     const { view } = this.app.scene;
     if (view.box && geometry.box.periodic) this.#drawBox();
     if (view.region) this.#drawRegion();
+    if (view.links) this.#drawLinks();
     if (view.trails) this.#drawTrails();
     if (view.centres) this.#drawCentres();
     if (this.frame.cellVectors) this.#drawArrows();
@@ -315,15 +316,36 @@ export class Viewer {
     ink.restore();
   }
 
+  /** A line from the centre of each cell to those of its neighbours. If the centres move, these are the edges of the Delaunay triangles. */
+  #drawLinks() {
+    const { ink, camera, geometry: g } = this, { cellKind, junctionCells } = g.c, { box, points: p } = g;
+    ink.save();
+    ink.beginPath();
+    const line = (a, b) => {
+      ink.moveTo(...camera.toScreen(p[2 * a], p[2 * a + 1]));
+      ink.lineTo(...camera.toScreen(...box.near(p[2 * b], p[2 * b + 1], p[2 * a], p[2 * a + 1])));
+    };
+    for (let j = 0; j < g.numJunctions; j++) {
+      const a = junctionCells[2 * j], b = junctionCells[2 * j + 1];
+      if (a < 0 || b < 0 || cellKind[a] !== 0 || cellKind[b] !== 0) continue;
+      line(a, b);
+      if (box.jumps(p[2 * a], p[2 * a + 1], p[2 * b], p[2 * b + 1])) line(b, a);        // it leaves the box on one side and comes back on the other
+    }
+    ink.strokeStyle = this.theme.ink(0.5);
+    ink.lineWidth = 1;
+    ink.stroke();
+    ink.restore();
+  }
+
   #drawCentres() {
-    const { ink, camera } = this, { cellKind } = this.geometry.c;
+    const { ink, camera } = this, { cellKind } = this.geometry.c, size = Math.max(1.8, Math.min(4, 0.07 * camera.scale * this.frame.status.cellSize));
     ink.fillStyle = this.theme.ink(0.8);
     ink.beginPath();
     for (let k = 0; k < this.geometry.numCells; k++) {
       if (cellKind[k] !== 0) continue;
-      const [x, y] = camera.toScreen(this.geometry.centres[2 * k], this.geometry.centres[2 * k + 1]);
-      ink.moveTo(x + 1.8, y);
-      ink.arc(x, y, 1.8, 0, 2 * Math.PI);
+      const [x, y] = camera.toScreen(this.geometry.points[2 * k], this.geometry.points[2 * k + 1]);
+      ink.moveTo(x + size, y);
+      ink.arc(x, y, size, 0, 2 * Math.PI);
     }
     ink.fill();
   }

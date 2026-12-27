@@ -5,6 +5,7 @@
 #include "force_nematic.hpp"
 #include "force_perimeter.hpp"
 #include "force_propulsion.hpp"
+#include "force_repulsion.hpp"
 
 namespace webvm
 {
@@ -23,8 +24,18 @@ namespace webvm
       _forces[name] = std::make_unique<ForcePropulsion>();
     else if (name == "nematic")
       _forces[name] = std::make_unique<ForceNematic>();
+    else if (name == "repulsion")
+      _forces[name] = std::make_unique<ForceRepulsion>();
     else
       throw std::invalid_argument("Unknown force: " + name);
+    _forces[name]->centres = _centres;
+  }
+
+  void ForceCompute::use_centres(bool centres)
+  {
+    _centres = centres;
+    for (auto& f : _forces)
+      f.second->centres = centres;
   }
 
   Force& ForceCompute::get(const std::string& name)
@@ -41,9 +52,14 @@ namespace webvm
       vh->data().force = Vec();
     for (EH eh : _tissue.edges())
       eh->data().tension = 0.0;
+    if (_centres)
+      for (FH fh : _tissue.faces())
+        fh->data().force = Vec();
     for (auto& f : _forces)
     {
       f.second->prepare(_tissue);
+      if (_centres && f.second->add_centre_forces(_tissue))
+        continue;
       for (EH eh : _tissue.edges())
         f.second->add_forces(eh);
     }

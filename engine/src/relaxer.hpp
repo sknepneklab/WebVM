@@ -12,6 +12,8 @@
 //    that follows from the stiffness of the cells.
 //  - Constraints hold some vertices. What they take away from the force does
 //    not count.
+//  - In the active vertex model the centres of the cells take the place of the
+//    vertices. All of them have the same mass, and there are no constraints.
 //  - Only the force decides whether the tissue is at rest. In AJM the energies
 //    of two successive steps have to agree as well.
 
@@ -19,6 +21,7 @@
 
 #include <vector>
 
+#include "centre_model.hpp"
 #include "constraints.hpp"
 #include "tissue.hpp"
 
@@ -32,7 +35,7 @@ namespace webvm
       double tolerance = 1e-6;      //!< At rest, the root mean square of the forces is below this times stiffness times cell size
       int most = 4000;              //!< It gives up after so many iterations
 
-      //! Begin again from standstill. The stiffness is that of a cell.
+      //! Begin again from standstill. The stiffness is that of a cell. In the active vertex model the caller has to stop the cells.
       void start(Tissue& tissue, double stiffness, double cell_size);
 
       //! Look at the forces and tensions that have just been computed. True if the tissue is at rest, or if it is time to give up.
@@ -44,9 +47,17 @@ namespace webvm
       //! One iteration, after done(). No vertex moves further than max_move.
       void step(Tissue& tissue, Constraints& constraints, double max_move);
 
+      // The same for the active vertex model. If the centres cannot move on, it gives up.
+      bool done(Tissue& tissue);
+      void step(Tissue& tissue, CentreModel& centres, double max_move);
+
     private:
 
-      std::vector<double> _mass;                           //!< By vertex id
+      //! Turn the velocities towards the forces. It works for vertices and for cells.
+      template<typename Range> void kick(Range all, double max_move);
+      bool judge(double sum, int n);
+
+      std::vector<double> _mass;                           //!< By the id of the vertex or cell
       std::vector<Vec> _vel;
       double _stiffness = 1.0, _force_scale = 1.0, _most_dt = 0.1;
       double _dt = 0.01, _alpha = 0.1, _force = 0.0;

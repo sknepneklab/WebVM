@@ -12,15 +12,18 @@ namespace webvm
     constexpr double max_move = 0.2;      // furthest a vertex may move in one step, in cell sizes
     constexpr int check_every = 50;       // steps between looks at the outline
     constexpr double most_shear = 0.05;   // strain in one step
+    constexpr const char* no_wounds = "The active vertex model cannot have wounds. The cells always fill the box.";
+    constexpr const char* no_fusion = "Two cells of the active vertex model cannot fuse. Every cell is made from one centre.";
   }
 
-  Simulation::Simulation() : _forces{_tissue}, _topology{_tissue}
+  Simulation::Simulation() : _forces{_tissue}, _topology{_tissue}, _centre_model{_tissue, _topology}
   {
     _forces.add("area");
     _forces.add("perimeter");
     _forces.add("margin");
     _forces.add("propulsion");
     _forces.add("nematic");
+    _forces.add("repulsion");
   }
 
   namespace
@@ -45,6 +48,8 @@ namespace webvm
     _wet.reset();
     _shear.reset();
     _relaxing = false;
+    _centre_model.enabled = false;
+    _forces.use_centres(false);
     // Directions have random numbers of their own, so that they do not change the noise of a passive run.
     RNG directions(seed ^ 0x9e3779b9u);
     for (FH fh : _tissue.faces())
@@ -76,6 +81,30 @@ namespace webvm
     _rng = RNG(seed);
     _tissue.build(points, polygons, box);
     start(seed);
+  }
+
+  void Simulation::move_centres(bool centres)
+  {
+    if (centres == _centre_model.enabled)
+      return;
+    if (centres)
+    {
+      if (_shear.settings().mode != Shear::Mode::Off)
+        throw std::invalid_argument("The active vertex model cannot be sheared.");
+      _centre_model.start();
+      _driver = JunctionDriver();
+    }
+    _centre_model.enabled = centres;
+    _forces.use_centres(centres);
+    changed(true);
+  }
+
+  //! Refuse what makes no sense if the vertices follow from the centres.
+  bool Simulation::only_vertices(const char* what)
+  {
+    if (_centre_model.enabled)
+      _message = what;
+    return !_centre_model.enabled;
   }
 
   void Simulation::set_target(int type, double A0, double p0)
@@ -169,6 +198,8 @@ namespace webvm
       _message = "The time step must be positive, the noise must not be negative, and there must be friction.";
       return 0;
     }
+    if (_wet.enabled && !only_vertices("Wet friction acts between vertices. The active vertex model does not have it."))
+      return 0;
     if (_shear.quasistatic())
       return run_quasistatic(n);
     // Velocities of cells are averages over the last few steps. In a single step a very short junction can flutter.
@@ -199,7 +230,8 @@ namespace webvm
         before = centres();
         since = _time;
       }
-      const double dt = _shear.time_step(_integrator.dt), old_strain = _tissue.box().strain();
+      double dt = _shear.time_step(_integrator.dt);
+      const double old_strain = _tissue.box().strain();
       const double strain = _shear.advance(old_strain, dt), change = strain - old_strain;
       if (std::fabs(change) > most_shear)
       {
@@ -212,10 +244,21 @@ namespace webvm
         _tissue.update_geometry();
       }
       _forces.compute();
-      _message = _integrator.step(_tissue, _wet, _topology.version(), _driver, _growth, _constraints, _rng, max_move*_cell_size, dt, change/dt);
+      if (_centre_model.enabled)
+      {
+        const std::uint32_t version = _topology.version();
+        _centre_model.gather();
+        dt = _centre_model.time_step(_integrator.friction, dt, 0.25*max_move*_cell_size);
+        _message = _centre_model.step(_integrator.friction, _integrator.temperature, dt, max_move*_cell_size, _rng);
+        if (_topology.version() != version)            // junctions have flipped on the way
+          fill_junctions();
+      }
+      else
+        _message = _integrator.step(_tissue, _wet, _topology.version(), _driver, _growth, _constraints, _rng, max_move*_cell_size, dt, change/dt);
       if (!_message.empty())
         break;
-      _tissue.update_geometry();
+      if (!_centre_model.enabled)
+        _tissue.update_geometry();
       _forces.advance(dt, _rng);
       if (myosin)
       {
@@ -226,7 +269,10 @@ namespace webvm
           _myosin.step(_tissue, dt, _topology.version());
       }
       _growth.step(_tissue, dt);
-      flip_and_close(_driver.step(_tissue, _topology, dt));
+      if (_centre_model.enabled)
+        remove_shrunken_cells();
+      else
+        flip_and_close(_driver.step(_tissue, _topology, dt));
       _flow.step(_tissue, dt);
       _graner.step(_tissue, dt);
       _time += dt;
@@ -254,9 +300,29 @@ namespace webvm
     if (_topology.step() || driven)
     {
       _constraints.reset();
-      if (_myosin.unfilled(_tissue))
-        _myosin.fill(_tissue);
+      fill_junctions();
     }
+  }
+
+  void Simulation::fill_junctions()
+  {
+    if (_myosin.unfilled(_tissue))
+      _myosin.fill(_tissue);
+  }
+
+  //! Active vertex model: a cell that is being removed goes when its preferred area has reached zero.
+  void Simulation::remove_shrunken_cells()
+  {
+    std::vector<FH> gone;
+    for (FH fh : _tissue.faces())
+      if (fh->data().leaving && !(fh->data().size > 0.0))
+        gone.push_back(fh);
+    if (gone.empty())
+      return;
+    _centre_model.remove(gone);
+    fill_junctions();
+    _flow.skip(_tissue);
+    _graner.skip(_tissue);
   }
 
   Simulation::Centres Simulation::centres()
@@ -285,6 +351,8 @@ namespace webvm
   {
     if (settings.mode != Shear::Mode::Off && !_tissue.box().periodic())
       throw std::invalid_argument("Only a periodic tissue can be sheared.");
+    if (settings.mode != Shear::Mode::Off && _centre_model.enabled)
+      throw std::invalid_argument("The active vertex model cannot be sheared.");
     if (settings.mode == Shear::Mode::Quasistatic && !(settings.step <= most_shear))
       throw std::invalid_argument("The steps of the strain are too large.");
     const bool was = _shear.quasistatic();
@@ -309,11 +377,27 @@ namespace webvm
     }
     const double area = _cell_size*_cell_size, stiffness = std::max(1e-12, kP + kA*area);
     _relaxer.start(_tissue, stiffness, _cell_size);
+    if (_centre_model.enabled)
+      stop_cells();
     _topology.limit_flips(2);                       // there, and back if that was not better
+  }
+
+  void Simulation::stop_cells()
+  {
+    for (FH fh : _tissue.faces())
+      fh->data().vel = Vec();
   }
 
   void Simulation::relax_once()
   {
+    if (_centre_model.enabled)
+    {
+      _relaxer.step(_tissue, _centre_model, 0.1*_cell_size);
+      if (_myosin.unfilled(_tissue))
+        _forces.compute_stress();
+      fill_junctions();
+      return;
+    }
     _relaxer.step(_tissue, _constraints, 0.1*_cell_size);
     _tissue.update_geometry();
     if (_myosin.unfilled(_tissue))
@@ -326,16 +410,22 @@ namespace webvm
     const int usual = _relaxer.most;
     _relaxer.most = most;
     begin_relaxing();
-    _forces.compute();
-    while (!_relaxer.done(_tissue, _constraints))
+    auto done = [&]
     {
-      relax_once();
       _forces.compute();
-    }
+      if (!_centre_model.enabled)
+        return _relaxer.done(_tissue, _constraints);
+      _centre_model.gather();
+      return _relaxer.done(_tissue);
+    };
+    while (!done())
+      relax_once();
     _relaxer.most = usual;
     _topology.limit_flips(0);
     for (VH vh : _tissue.vertices())
       vh->data().vel = Vec();
+    if (_centre_model.enabled)
+      stop_cells();
     _relaxing = false;
     _flow.skip(_tissue);
     _graner.skip(_tissue);
@@ -469,13 +559,13 @@ namespace webvm
   bool Simulation::ablate_junction(int edge)
   {
     _message.clear();
-    return changed(_topology.ablate_junction(edge, _message));
+    return only_vertices(no_wounds) && changed(_topology.ablate_junction(edge, _message));
   }
 
   bool Simulation::ablate_cells(const std::vector<int>& cells)
   {
     _message.clear();
-    return changed(_topology.ablate_cells(cells, _message));
+    return only_vertices(no_wounds) && changed(_topology.ablate_cells(cells, _message));
   }
 
   bool Simulation::remove_cells(const std::vector<int>& cells)
@@ -486,18 +576,28 @@ namespace webvm
       _message = "A cell needs time to leave, and no time passes in quasi-static shear.";
       return false;
     }
+    if (_centre_model.enabled)
+    {
+      int staying = 0;
+      for (FH fh : _tissue.faces())
+        staying += !fh->data().leaving && std::find(cells.begin(), cells.end(), fh.idx()) == cells.end();
+      if (staying < 16 && !only_vertices("At least 16 cells must stay in the active vertex model."))
+        return false;
+    }
     return changed(_topology.remove_cells(cells, _message));
   }
 
   bool Simulation::fuse_cells(const std::vector<int>& cells)
   {
     _message.clear();
-    return changed(_topology.fuse_cells(cells, _message));
+    return only_vertices(no_fusion) && changed(_topology.fuse_cells(cells, _message));
   }
 
   bool Simulation::fuse_across(int edge)
   {
     _message.clear();
+    if (!only_vertices(no_fusion))
+      return false;
     EH eh = _tissue.edge(edge);
     if (!eh.valid() || eh->erased)
     {
@@ -524,6 +624,7 @@ namespace webvm
   {
     _message.clear();
     bool any = false;
+    std::vector<FH> parts;
     for (int id : cells)
     {
       const double goal = _tissue.face(id).valid() ? _tissue.face(id)->data().goal : 1.0;
@@ -533,7 +634,11 @@ namespace webvm
       any = true;
       start_daughter(fresh, goal, grow);
       start_daughter(_tissue.face(id), goal, grow);
+      parts.push_back(_tissue.face(id));
+      parts.push_back(fresh);
     }
+    if (any && _centre_model.enabled)
+      _centre_model.divided(parts);
     if (cells.empty())
       _message = "Nothing is selected.";
     return changed(any);
@@ -548,6 +653,8 @@ namespace webvm
       return false;
     start_daughter(fresh, goal, grow);
     start_daughter(_tissue.face(id), goal, grow);
+    if (_centre_model.enabled)
+      _centre_model.divided({_tissue.face(id), fresh});
     return changed(true);
   }
 
@@ -608,6 +715,8 @@ namespace webvm
       _message = "Pushing a junction takes time, and no time passes in quasi-static shear.";
       return false;
     }
+    if (!only_vertices("The vertices follow from the centres of the cells, so a junction cannot be pushed."))
+      return false;
     return _driver.start(_tissue, edge, speed*_cell_size, _message);
   }
 

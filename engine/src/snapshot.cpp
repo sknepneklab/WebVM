@@ -61,11 +61,13 @@ namespace webvm
       positions[i + 1] = static_cast<float>(vh->r.y);
     }
     centres.clear();
+    seeds.clear();
     for (int id : cell_id)
     {
-      const Vec rc = sim.tissue().face(id)->data().rc;
-      centres.push_back(static_cast<float>(rc.x));
-      centres.push_back(static_cast<float>(rc.y));
+      const auto& d = sim.tissue().face(id)->data();
+      centres.insert(centres.end(), {static_cast<float>(d.rc.x), static_cast<float>(d.rc.y)});
+      if (sim.centre_model().enabled)
+        seeds.insert(seeds.end(), {static_cast<float>(d.centre.x), static_cast<float>(d.centre.y)});
     }
   }
 
@@ -321,6 +323,8 @@ namespace webvm
       out.A0.push_back(fh->is_cell() ? d.A0 : 0.0);
       out.P0.push_back(fh->is_cell() ? d.P0 : 0.0);
       out.direction.insert(out.direction.end(), {d.n.x, d.n.y});
+      if (sim.centre_model().enabled)
+        out.seed.insert(out.seed.end(), {d.centre.x, d.centre.y});
       for (HE he : t.around(fh))
       {
         out.vertices.push_back(place[he->from().idx()]);

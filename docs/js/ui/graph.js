@@ -163,7 +163,7 @@ class Plot {
  * so for many points without order. The pointer reads the last one that is not past, or all that have a label if there
  * are any, or in a cloud the nearest point. tone is the place of the colour, from 0: three general ones, then one for
  * each p of the order of cell shapes. Series with labels need a key next to the graph.
- * options: xLabel, yLabel, xName, yName, log, reference: { value, name }, mark: { x, name }, least (smallest height of the axis),
+ * options: xLabel, yLabel, xName, yName, log (both axes, or 'y' for this one only), reference: { value, name }, mark: { x, name }, least (smallest height of the axis),
  * ends: { x: [0, 1], y: [0, 1] } for axes that do not follow the data
  */
 export class LineGraph extends Plot {
@@ -190,11 +190,12 @@ export class LineGraph extends Plot {
     const ink = this.begin();
     if (!ink) return;
     const { log, reference, mark, ends: fixed, xLabel, yLabel, xName, yName } = this.options;
-    const usable = (v) => Number.isFinite(v) && (!log || v > 0);
+    const logX = log === true, logY = !!log;
+    const usable = (v, onLog = logY) => Number.isFinite(v) && (!onLog || v > 0), known = (s, i) => usable(s.x[i], logX) && usable(s.y[i]);
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const s of this.series)
       for (let i = 0; i < s.x.length; i++) {
-        if (!usable(s.x[i]) || !usable(s.y[i])) continue;
+        if (!known(s, i)) continue;
         x0 = Math.min(x0, s.x[i]);
         x1 = Math.max(x1, s.x[i]);
         y0 = Math.min(y0, s.y[i]);
@@ -204,8 +205,8 @@ export class LineGraph extends Plot {
     if (!(x1 > x0)) return this.empty(ink, this.options.wait ?? 'Press Run to record');
     if (reference) [y0, y1] = [Math.min(y0, reference.value), Math.max(y1, reference.value)];
     const right = this.width - MARGIN.right, bottom = this.height - MARGIN.bottom;
-    const f = log ? Math.log10 : (v) => v;
-    if (log) {
+    const plain = (v) => v, fx = logX ? Math.log10 : plain, fy = logY ? Math.log10 : plain;
+    if (logY) {
       y0 = 10 ** Math.floor(Math.log10(y0) + 1e-9);
       y1 = 10 ** Math.ceil(Math.log10(y1) - 1e-9);
       if (y1 <= y0) y1 = 10 * y0;
@@ -217,10 +218,10 @@ export class LineGraph extends Plot {
       const pad = 0.06 * (y1 - y0);
       [y0, y1] = [y0 >= 0 && y0 - pad < 0 ? 0 : y0 - pad, y1 + pad];
     }
-    const X = (this.X = (v) => MARGIN.left + ((f(v) - f(x0)) / (f(x1) - f(x0))) * (right - MARGIN.left));
-    const Y = (this.Y = (v) => bottom - ((f(v) - f(y0)) / (f(y1) - f(y0))) * (bottom - MARGIN.top));
-    const xTicks = log ? logTicks(x0, x1) : niceTicks(x0, x1, (right - MARGIN.left) / 60);
-    this.frame(ink, xTicks, log ? logTicks(y0, y1) : niceTicks(y0, y1, (bottom - MARGIN.top) / 34), X, Y, xLabel, yLabel);
+    const X = (this.X = (v) => MARGIN.left + ((fx(v) - fx(x0)) / (fx(x1) - fx(x0))) * (right - MARGIN.left));
+    const Y = (this.Y = (v) => bottom - ((fy(v) - fy(y0)) / (fy(y1) - fy(y0))) * (bottom - MARGIN.top));
+    const xTicks = logX ? logTicks(x0, x1) : niceTicks(x0, x1, (right - MARGIN.left) / 60);
+    this.frame(ink, xTicks, logY ? logTicks(y0, y1) : niceTicks(y0, y1, (bottom - MARGIN.top) / 34), X, Y, xLabel, yLabel);
 
     if (mark && mark.x > x0 && mark.x < x1) {
       ink.strokeStyle = this.colour.axis;
@@ -253,7 +254,7 @@ export class LineGraph extends Plot {
       }
       if (s.dots) {
         for (let i = 0; i < s.x.length; i++) {
-          if (!usable(s.x[i]) || !usable(s.y[i])) continue;
+          if (!known(s, i)) continue;
           this.dot(ink, X(s.x[i]), Y(s.y[i]), ink.strokeStyle);
           last = i;
         }
@@ -261,7 +262,7 @@ export class LineGraph extends Plot {
         continue;
       }
       for (let i = 0; i < s.x.length; i++) {
-        if (!usable(s.x[i]) || !usable(s.y[i])) {
+        if (!known(s, i)) {
           drawing = false;
           continue;
         }
@@ -304,8 +305,8 @@ export class LineGraph extends Plot {
     }
     if (s.cloud) return this.readCloud(ink, s, X, Y);
     let best = 0;
-    for (let i = 1; i < s.x.length; i++) if (usable(s.x[i]) && Math.abs(X(s.x[i]) - this.at) < Math.abs(X(s.x[best]) - this.at)) best = i;
-    if (!usable(s.x[best]) || !usable(s.y[best])) {
+    for (let i = 1; i < s.x.length; i++) if (usable(s.x[i], logX) && Math.abs(X(s.x[i]) - this.at) < Math.abs(X(s.x[best]) - this.at)) best = i;
+    if (!known(s, best)) {
       this.tip.hidden = true;
       return;
     }

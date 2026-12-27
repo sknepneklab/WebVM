@@ -1,5 +1,7 @@
 // Tools that need nothing but a click on a cell or a junction.
 
+import { movesCentres } from '../scene.js';
+
 /** A tool that acts on the junction under the pointer. find(p) returns its place, act(id) does the work. */
 function onJunction(app, { find = (p) => p.junction, act, ...rest }) {
   return {
@@ -47,6 +49,7 @@ export const fuse = (app) => onJunction(app, {
   id: 'fuse', icon: 'fuse', label: 'Fuse two cells', key: 'u',
   help: 'Click the junction between two cells. It disappears, and they become one cell. This cell keeps the membrane of both, so it is floppier than the others.',
   miss: 'Click on a junction.',
+  available: () => (movesCentres(app.scene) ? 'Every cell is made from one centre here, so two cells cannot become one.' : ''),
   act: (junction) => app.edit('fuse', { junction }),
 });
 
@@ -55,6 +58,7 @@ export const flip = (app) => onJunction(app, {
   id: 'flip', icon: 'flip', label: 'Flip a junction (T1)', key: 'f',
   help: 'Click a junction to push it through a T1 while the simulation runs.',
   miss: 'Click on a junction.',
+  available: () => (movesCentres(app.scene) ? 'Junctions follow from the cell centres here, so they cannot be pushed. They flip by themselves.' : ''),
   act: (junction) => app.flip(junction),
 });
 

@@ -7,7 +7,7 @@ import createWebVM from '../engine/webvm.mjs';
 import { OrderStatistics, Tracker, cellMean, distanceCorrelation, elongation, meanOrder } from './analysis.js';
 import { Box } from './box.js';
 import { PS, direction, strength } from './order.js';
-import { shearMode, usesMyosin } from './scene.js';
+import { movesCentres, shearMode, tissueOptions, usesMyosin } from './scene.js';
 
 const FLOW_WIDTH = 1.5;            // cell sizes over which the flow is averaged
 const MOST_PAIRED = 1000;          // cells in a test for independence. Its time grows with the square of their number
@@ -38,8 +38,10 @@ function mark() {
 /** Let every cell push itself so hard that a tissue in which all push the same way moves with speed v0. */
 function push(v0) {
   // The push of a cell has to move two vertices, since a sheet with three junctions at each vertex has two per cell.
+  // If the centres of the cells move, it has to move only one point.
   // With wet friction there is no such simple relation, and the force is that for a friction of 1.
-  refuse(engine.setForce('propulsion', 'f', 0, 2 * (settings.wet.enabled ? 1 : settings.dynamics.friction) * v0));
+  const points = movesCentres(settings) ? 1 : 2;
+  refuse(engine.setForce('propulsion', 'f', 0, points * (settings.wet.enabled ? 1 : settings.dynamics.friction) * v0));
 }
 
 /** Do something if one of these settings has changed since it was last done. */
@@ -48,6 +50,16 @@ function whenChanged(name, values, action) {
   if (applied[name] === key) return;
   action();
   applied[name] = key;
+}
+
+function applyModel() {
+  const { moves, repulsion, range } = settings.model;
+  whenChanged('model', moves, () => {
+    if (moves === 'centres') refuse(engine.setShear({ mode: 'none' }));
+    refuse(engine.setModel(moves));
+  });
+  refuse(engine.setForce('repulsion', 'k', 0, repulsion));
+  refuse(engine.setForce('repulsion', 'range', 0, range * engine.status().cellSize));
 }
 
 function applyActivity() {
@@ -81,6 +93,7 @@ function applyShear() {
 
 function applySettings() {
   const { mechanics, dynamics, flips } = settings;
+  applyModel();
   whenChanged('outline', mechanics.holdOutline, () => engine.holdOutline(mechanics.holdOutline));
   refuse(engine.setTarget(0, mechanics.A0, mechanics.p0));
   refuse(engine.setForce('area', 'k', 0, mechanics.kA));
@@ -147,6 +160,8 @@ function sendFrame(extra = {}) {
   }
   frame.positions = take(engine.positions());
   frame.centres = take(engine.centres());
+  frame.moves = settings.model.moves;
+  if (movesCentres(settings)) frame.seeds = take(engine.seeds());
   const order = engine.shapeOrder(0).slice();
   frame.meanOrder = meanOrder(order);
   if (shown.order) {
@@ -309,6 +324,23 @@ const commands = {
     while (cells.length > MOST_PAIRED) cells.splice(Math.floor(Math.random() * cells.length), 1);
     const [x, y] = [first, second].map((p) => cells.map((k) => strength(order, k, p)));
     return { ...distanceCorrelation(x, y), cells: cells.length };
+  },
+
+  /** Bring another tissue with the present mechanics to rest, and return its energy per cell. The tissue on screen stays as it is. */
+  rest({ moves, p0, cells, seed, most }) {
+    const { mechanics, flips, tissue } = settings, other = new engine.constructor();
+    try {
+      refuse(other.create({ boundary: 'periodic', cells, cellArea: tissueOptions(tissue).cellArea, relax: Math.round(tissue.relax), seed }));
+      refuse(other.setModel(moves));
+      refuse(other.setTarget(0, mechanics.A0, p0));
+      refuse(other.setForce('area', 'k', 0, mechanics.kA));
+      refuse(other.setForce('perimeter', 'k', 0, mechanics.kP));
+      refuse(other.setFlips(true, flips.minLength, flips.newLength));
+      other.relax(most);
+      return other.status().energy / cells;
+    } finally {
+      other.delete();
+    }
   },
 
   /** Everything another program needs to go on from here. */

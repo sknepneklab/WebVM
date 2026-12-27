@@ -80,6 +80,19 @@ namespace
         });
       }
 
+      //! What moves: the "vertices", or the "centres" of the cells; see Simulation::move_centres. A new tissue starts with the vertices.
+      std::string set_model(const std::string& moves)
+      {
+        return guarded([&]
+        {
+          const bool centres = pick(moves, "centres", true, "vertices", false);
+          if (!_ready)
+            throw std::invalid_argument("There is no tissue yet.");
+          _sim.move_centres(centres);
+          update();
+        });
+      }
+
       std::string set_target(int type, double A0, double p0)
       {
         return guarded([&] { _sim.set_target(type, A0, p0); });
@@ -379,6 +392,8 @@ namespace
 
       val positions() const { return view(_snapshot.positions); }
       val centres() const { return view(_snapshot.centres); }
+      //! The points that move if the centres of the cells do; empty otherwise. In general they are not the centroids, which centres() gives.
+      val seeds() const { return view(_snapshot.seeds); }
 
       //! An unknown name gives an empty array.
       val cell_values(const std::string& name)
@@ -449,6 +464,7 @@ namespace
         o.set("P0", view(_state.P0));
         o.set("direction", view(_state.direction));
         o.set("myosin", view(_state.myosin));
+        o.set("seed", view(_state.seed));
         return o;
       }
 
@@ -581,6 +597,7 @@ EMSCRIPTEN_BINDINGS(webvm)
   emscripten::class_<Engine>("Engine")
     .constructor<>()
     .function("create", &Engine::create)
+    .function("setModel", &Engine::set_model)
     .function("setTarget", &Engine::set_target)
     .function("setTypes", &Engine::set_types)
     .function("crescent", &Engine::crescent)
@@ -622,6 +639,7 @@ EMSCRIPTEN_BINDINGS(webvm)
     .function("connectivity", &Engine::connectivity)
     .function("positions", &Engine::positions)
     .function("centres", &Engine::centres)
+    .function("seeds", &Engine::seeds)
     .function("cellValues", &Engine::cell_values)
     .function("cellVectors", &Engine::cell_vectors)
     .function("shapeOrder", &Engine::shape_order)

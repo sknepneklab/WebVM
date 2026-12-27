@@ -1,7 +1,7 @@
 // The graphs of the page and the record of values behind them.
 
 import { BINS, PS, density, showsOrder, strength, subscript } from '../order.js';
-import { shearMode } from '../scene.js';
+import { movesCentres, shearMode } from '../scene.js';
 import { shownQuantity, unpack } from '../view/colour.js';
 import { h } from './dom.js';
 import { BarGraph, LineGraph } from './graph.js';
@@ -50,6 +50,9 @@ function shortNames(names) {
   const parts = names.map((name) => name.split(', '));
   return parts.map((own, i) => own.filter((part) => !parts.every((other) => other.includes(part))).join(', ') || names[i]);
 }
+
+/** A run of the vertex model has no special name, unless there is one of the other model next to it. */
+const nameModels = (names) => names.map((name) => (names.some((n) => n.includes('centres move')) && !name.includes('centres move') ? `${name}, vertices move` : name));
 
 /** The names of the lines, for a graph that has several. A name can come with its colour, as the name of a variable in the style sheet. */
 export const graphKey = (spec) => spec.key && h('div', { class: 'graph__key' }, ...spec.key.map((entry) => {
@@ -140,7 +143,7 @@ export const GRAPHS = {
     }),
     fill: (graph, app) => {
       const { x, y } = app.history.column('msd', app.frame?.markedAt);
-      const start = app.frame?.markedAt ?? 0, names = shortNames([...app.pastRuns.map((run) => run.name), app.measured]);
+      const start = app.frame?.markedAt ?? 0, names = shortNames(nameModels([...app.pastRuns.map((run) => run.name), app.measured]));
       graph.set([...app.pastRuns.map((run, i) => ({ ...run, name: names[i], past: true })), { x: x.map((t) => t - start), y, name: names.at(-1) }]);
     },
   },
@@ -178,6 +181,16 @@ export const GRAPHS = {
       xLabel: 'angular frequency ω', yLabel: 'modulus', xName: 'frequency', yName: 'modulus', log: true, wait: 'Measure over many frequencies to fill this graph',
     }),
     fill: (graph, app) => graph.set(app.shear.spectrum()),
+  },
+  rest: {
+    label: 'Energy at rest',
+    key: ['if the vertices move', 'if the centres move'],
+    needs: (app) => app.scene.view.graph === 'rest' || movesCentres(app.scene) || app.rest.curves().length > 0,
+    about: 'Nine disordered tissues of 100 cells for each p₀, without push or noise, after at most 10000 steps towards rest. Every dot is a tissue, and the lines go through the medians. The vertical axis is logarithmic. Energies below 10⁻⁸ count as zero and are drawn there.',
+    make: () => new LineGraph('Energy per cell of a tissue at rest against the target shape index, for moving vertices and for moving cell centres', {
+      xLabel: 'target shape index p₀', yLabel: 'energy per cell', xName: 'p₀', yName: 'energy per cell', log: 'y', wait: 'Press Compare the two models',
+    }),
+    fill: (graph, app) => graph.set(app.rest.curves(), { wait: app.rest.measuring ? 'Bringing tissues to rest …' : 'Press Compare the two models' }),
   },
   barrier: {
     label: 'Energy along the T1',

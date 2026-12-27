@@ -31,6 +31,7 @@ export class Geometry {
     }
     this.positions = frame.positions;
     this.centres = frame.centres;
+    this.points = frame.seeds ?? frame.centres;            // the centres to show: those that move, if they do
     this.box = new Box(frame.status);
     this.#placeCells();
     this.#placeJunctions();

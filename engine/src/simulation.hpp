@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "builder.hpp"
+#include "centre_model.hpp"
 #include "constraints.hpp"
 #include "driver.hpp"
 #include "flow.hpp"
@@ -38,6 +39,17 @@ namespace webvm
       void create_periodic(const TissueSpec& spec, std::uint32_t seed);
       void create_open(const TissueSpec& spec, std::uint32_t seed);
       void create(const std::vector<Vec>& points, const std::vector<std::vector<int>>& polygons, const Box& box, std::uint32_t seed);
+
+      //! What moves: the vertices (the vertex model), or the centres of the cells (the active vertex model, see centre_model.hpp).
+      /*! A new tissue starts as a vertex model. A tissue can change from one to the other at any time. When the centres
+       *  take over, cells become the Voronoi polygons of their centres, unless nothing has moved since the tissue was made.
+       *  Throws if the tissue is open, sheared or wounded.
+       *
+       *  The friction is then that of a centre. A cell has two vertices on average, so centres with the same friction
+       *  move twice as fast as a tissue of vertices if every cell pushes with the same force.
+       */
+      void move_centres(bool centres);
+      const CentreModel& centre_model() const { return _centre_model; }
 
       //! Preferred area A0 and target shape index p0 = P0/sqrt(A0) of a cell type.
       /*! A0 is independent of the area the cells actually have. A mismatch
@@ -159,12 +171,16 @@ namespace webvm
       };
 
       void start(std::uint32_t seed);
+      bool only_vertices(const char* what);
+      void remove_shrunken_cells();
       Centres centres();
       void measure_velocities(const Centres& before, double time);
       void flip_and_close(bool driven);
+      void fill_junctions();
       int run_quasistatic(int n);
       void begin_relaxing();
       void relax_once();
+      void stop_cells();
       bool has_myosin() const;
       const Target& target(int type) const;
       void set_preferred(FH cell);
@@ -179,6 +195,7 @@ namespace webvm
       WetFriction _wet;
       Constraints _constraints;
       Topology _topology;
+      CentreModel _centre_model;
       JunctionDriver _driver;
       Growth _growth;
       Myosin _myosin;

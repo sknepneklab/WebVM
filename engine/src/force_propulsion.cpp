@@ -17,6 +17,14 @@ namespace webvm
     }
   }
 
+  bool ForcePropulsion::add_centre_forces(Tissue& tissue)
+  {
+    for (FH fh : tissue.faces())
+      if (pushes(fh))
+        fh->data().force += _f[fh->data().type]*fh->data().n;
+    return true;
+  }
+
   void ForcePropulsion::advance(Tissue& tissue, double dt, RNG& rng)
   {
     for (FH fh : tissue.faces())

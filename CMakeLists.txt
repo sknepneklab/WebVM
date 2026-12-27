@@ -23,6 +23,7 @@ endif()
 
 add_library(webvm STATIC
   engine/src/builder.cpp
+  engine/src/centre_model.cpp
   engine/src/constraints.cpp
   engine/src/driver.cpp
   engine/src/flow.cpp
@@ -33,6 +34,7 @@ add_library(webvm STATIC
   engine/src/force_nematic.cpp
   engine/src/force_perimeter.cpp
   engine/src/force_propulsion.cpp
+  engine/src/force_repulsion.cpp
   engine/src/graner.cpp
   engine/src/growth.cpp
   engine/src/integrator_brownian.cpp
@@ -63,6 +65,7 @@ add_executable(webvm_tests
   engine/tests/main.cpp
   engine/tests/test_activity.cpp
   engine/tests/test_builders.cpp
+  engine/tests/test_centres.cpp
   engine/tests/test_editing.cpp
   engine/tests/test_flow.cpp
   engine/tests/test_mechanics.cpp
@@ -90,4 +93,6 @@ if(EMSCRIPTEN)
 else()
   add_executable(export_case engine/tests/export_case.cpp)
   target_link_libraries(export_case webvm)
+  add_executable(centres_case engine/tests/centres_case.cpp)
+  target_link_libraries(centres_case webvm)
 endif()

@@ -1,5 +1,7 @@
 // Taking cells out: at once, which leaves a wound, or gently, so that the neighbours close the gap.
 
+import { movesCentres } from '../scene.js';
+
 const isCell = (g, k) => k >= 0 && g.c.cellKind[k] === 0;
 
 function mark(ink, viewer, cells) {
@@ -22,6 +24,7 @@ export function cut(app) {
   return {
     id: 'cut', icon: 'cut', label: 'Cut (ablate)', key: 'c',
     help: 'Click a junction or a cell to destroy it, or draw a line across several cells. A cut leaves a wound.',
+    available: () => (movesCentres(app.scene) ? 'The cells fill all space here, so there can be no wound. Remove cells instead: their neighbours close the gap.' : ''),
     start(p) {
       from = to = p;
       return true;
