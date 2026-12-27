@@ -143,7 +143,10 @@ function sendFrame(extra = {}) {
   }
   frame.positions = take(engine.positions());
   frame.centres = take(engine.centres());
-  if (shown.cells !== 'plain') frame.cellValues = take(engine.cellValues(shown.cells));
+  if (shown.cells !== 'plain') {
+    frame.cells = shown.cells;
+    frame.cellValues = take(engine.cellValues(shown.cells));
+  }
   if (shown.junctions !== 'plain') frame.junctionValues = take(engine.junctionValues(shown.junctions));
   if (shown.arrows === 'velocity' || (shown.arrows === 'direction' && settings.activity.v0 > 0)) {
     frame.arrows = shown.arrows;

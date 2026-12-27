@@ -137,6 +137,7 @@ export function histogram(app) {
   graph.fill = () => {
     const quantity = shownQuantity(app.scene), values = app.frame?.cellValues, kind = app.viewer.geometry.c?.cellKind;
     if (!quantity || quantity.names || !values || values.length !== kind?.length) return graph.set([]);
+    if (app.frame.cells !== app.scene.view.cells) return graph.set([]);              // the colour has just been changed, and the frame is older
     const cells = values.filter((v, k) => kind[k] === 0 && Number.isFinite(v)), scale = app.viewer.cellScale, colours = app.viewer.cellTable;
     if (!cells.length || !colours) return graph.set([]);
     let low, high, n;

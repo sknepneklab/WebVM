@@ -227,11 +227,16 @@ export function panels(app) {
       mode === 'quasistatic' && h('p', { class: 'help-text' }, 'Very soft tissues can take too long to come to rest. The run then goes on with the next step.')));
     }
 
+    // Filled at once, because no new frame comes while the run is paused
+    const show = (element, refresh) => {
+      app.shownGraphs.add({ element, refresh });
+      refresh();
+    };
     const bars = histogram(app);
     panel.append(h('section', { class: 'panel-section' },
       h('h2', {}, `Distribution: ${(shownQuantity(app.scene)?.label ?? 'nothing chosen').toLowerCase()}`),
       !shownQuantity(app.scene) ? h('p', { class: 'help-text' }, 'Colour the cells by a quantity on the Display tab to see how it is distributed.') : bars.element));
-    app.shownGraphs.add({ element: bars.element, refresh: () => bars.fill() });
+    show(bars.element, () => bars.fill());
 
     for (const [key, spec] of Object.entries(GRAPHS)) {
       if (key === 'barrier' && !app.t1.x.length && !app.t1.past.length) continue;
@@ -243,7 +248,7 @@ export function panels(app) {
         key === 'moduli' && h('p', { class: 'help-text' }, app.shear.theory() ? 'Points are measured, lines are the theory for a honeycomb. Grey points are from the settings before.' : 'Grey points are from the settings before.'),
         key === 'moduli' && sweepButton(),
         key === 'msd' && h('div', { class: 'action-row action-row--single' }, button('Start measuring from now', () => app.measureAgain()))));
-      app.shownGraphs.add({ element: graph.element, refresh: () => spec.fill(graph, app) });
+      show(graph.element, () => spec.fill(graph, app));
     }
   }
 
