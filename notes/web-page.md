@@ -9,11 +9,12 @@ The engine runs in a Web Worker, so the page stays responsive however large the 
 | File in `docs/js` | Task |
 |---|---|
 | `app.js` | The state of the page: scene, selection, tool, history. Everything else talks to this |
-| `worker.js`, `engine-client.js`, `analysis.js` | The engine's side, the page's side of the messages, and the displacement of cells and elongation of a region |
+| `worker.js`, `engine-client.js`, `analysis.js` | The engine's side, the page's side of the messages, and the statistics: displacement of cells, elongation of a region, order of cell shapes |
+| `order.js` | The order of cell shapes, for the page and the worker |
 | `box.js` | The periodic box, which may be tilted |
 | `scene.js` | All settings, their defaults and limits. Exported files have this format too |
 | `ajm.js` | The tissue as a JSON file for AJM and the Python script to run it |
-| `view/` | Drawing: WebGL for cells and junctions, a second canvas on top for marks and tools. `fields.js` draws the flow and the bars |
+| `view/` | Drawing: WebGL for cells and junctions, a second canvas on top for marks and tools. `fields.js` draws the flow, the bars and the stars |
 | `tools/` | The tools in the toolbar |
 | `ui/` | Panels, legends, graphs, icons |
 | `experiments/` | The driven T1, and the curves and moduli of sheared tissue |
@@ -51,6 +52,19 @@ Removing, growing and flipping take time, so they need a running simulation. The
 The Tissue tab has the controls, and `experiments/shear.js` the records. A curve of stress against strain ends when the tissue or its settings change, and the last three stay in the graph. *Measure over many frequencies* goes through 13 frequencies from fast to slow. It moves on once the moduli change by less than 0.05% from one cycle to the next. The lines in the graph are the theory for a honeycomb and are shown only where it holds.
 
 In step-by-step shear there is no time. The status bar and the graphs then show the strain in its place.
+
+## Order of the cell shapes
+
+The Display tab shows the order of every cell as a star with p legs, as in Fig. 1 of Happel, Oberschelp et al. All stars are equally large and turned by ϑ_p. They fade as q_p goes from 1 to 0, on a scale that never changes. The slider averages over circles. The colours for the five p follow the paper, but are a little darker or shifted, so that they can be told apart on both backgrounds and by colour-blind readers. They are in `app.css` and again in `view/colour.js`.
+
+Everything below runs only while the order is shown, except for the means of q_p, which the graph keeps from the start:
+
+- **Distribution.** All cells at all times since the start of the measurement. It is smoothed with Gaussians of at most 0.04 width, and folded back at 0 and 1.
+- **Mean and standard deviation** over the same cells and times.
+- **q₆ against q₂** for the cells at this moment, with a test for independence: the distance correlation and the share of 199 random pairings in which it is at least as large. Tissues above 1000 cells are sampled.
+- **Averages over circles**, averaged over time too. They take long in large tissues, so the worker spends at most about a tenth of its time on them.
+
+The table of cells on the Export tab has q_p and the direction in degrees for all five p.
 
 ## Going on with AJM
 

@@ -114,6 +114,20 @@ The example uses seed 3 for this.
 
 `deformation(activeOnly)` gives the sums over time since `startMeasuring()`.
 
+## Order of the cell shapes
+
+How much does a cell look like a line, a triangle, a square, a pentagon or a hexagon, and which way does it point? The engine follows Happel, Oberschelp et al., [eLife 14, RP105680 (2025)](https://doi.org/10.7554/eLife.105680). They take the irreducible parts of the Minkowski tensors of the outline, one complex number for each p from 2 to 6:
+
+- ψ_p = Σ ℓ exp(ipθ) over the sides, with the length ℓ and the angle θ of the outward normal (their Eq. 6, without the factor 1/2π);
+- the strength q_p = |ψ_p| / Σ ℓ, between 0 and 1;
+- the direction ϑ_p = (arg ψ_p + π)/p (Eq. 7). For a regular polygon it points to a corner, for p = 2 along the longer axis.
+
+The average Q_p over a circle is the mean of q_p exp(ipϑ_p) over the cells whose centres lie in it (Eq. 11). Radii are in units of the cell radius √(⟨A⟩/π). `orderDecay` measures the mean of |Q_p| over a grid of circles, for radii from 2 up to half the width of the tissue. The grid has the spacing of a cell radius as in the paper, but at most 1000 points, so it is coarser in tissues with more than about 300 cells. Around open tissues and in wounds only points inside cells count.
+
+The paper also discusses the order γ_p, which is computed from the vertices. It argues against it, because γ_p jumps when a short side appears. It is not implemented here.
+
+**Checks.** `test_order.cpp` compares with regular polygons, with a rectangle and with the irregular polygon in Fig. 4 of the paper. It also compares the averages with a direct sum over all cells and copies, in periodic, open and sheared tissues. `tools/compare_order.mjs` repeats the paper's simulations with the active vertex model (Figs. 8 and 9). With three tissues of 100 cells for each of 16 settings, the means differ from the values read off the colours of Fig. 8 by at most 0.02 for q₂ and 0.06 for q₆. The largest difference is at p0 = 3.5 and v0 = 0.1. There the cells do not change neighbours, so the result depends on the tissue at the start, and the paper starts from a different one.
+
 ## Shear
 
 A periodic box can be sheared (Lees–Edwards boundary conditions). With the strain γ it repeats itself along (Lx, 0) and (γ Ly, Ly). A strain of Lx/Ly gives the same box again, so `Box` keeps the strain and works with the smallest tilt. Distances are those to the nearest copy, also for a strongly tilted box.
@@ -224,6 +238,8 @@ For active cells, flow and deformation:
 | `flowGrid(spacing, width)` | Velocities on a grid |
 | `tensors(name, size)` | `stress`, `active`, `viscous`, `strain`, `rate` or `rearrangement`, as x, y, xx, xy, yy, for squares of this size or, with 0, for each cell |
 | `deformation(activeOnly)` | `total`, `rearranged` and `cells`, each as xx, xy, yy |
+| `shapeOrder(radius)` | For each cell the real and the imaginary part of q_p exp(ipϑ_p), for p = 2 to 6. With a radius above 0 the average over the circle around its centre. NaN for wounds |
+| `orderDecay()` | Rows of a radius and the mean of \|Q_p\| for p = 2 to 6 |
 
 `state()` gives everything another program needs to go on, in full precision: `r` and `fixed` per vertex; `kind` (0 cell, 1 wound, 2 outside), `type`, `A0`, `P0` and `direction` per face; `start` and `vertices` as in `connectivity()`, but with vertices counted without gaps; `myosin` per side.
 

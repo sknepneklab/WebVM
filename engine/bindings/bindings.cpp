@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "order.hpp"
 #include "snapshot.hpp"
 
 using namespace webvm;
@@ -395,6 +396,28 @@ namespace
         return view(_cell_vectors);
       }
 
+      //! The p-atic order of the shape of each cell, averaged over a circle if the radius is not zero; see Snapshot::order.
+      val shape_order(double radius)
+      {
+        _order.clear();
+        if (_ready)
+          _snapshot.order(_sim, radius, _order);
+        return view(_order);
+      }
+
+      //! How the order gets weaker with the radius of the circles, see OrderField::decay: the radius and |Q_p| for p = 2 to 6, one after the other.
+      val order_decay()
+      {
+        _decay.clear();
+        if (_ready)
+          for (const auto& mean : OrderField(_sim.tissue()).decay())
+          {
+            _decay.push_back(mean.radius);
+            _decay.insert(_decay.end(), mean.strength.begin(), mean.strength.end());
+          }
+        return view(_decay);
+      }
+
       val junction_values(const std::string& name)
       {
         if (!guarded([&] { _snapshot.junction_values(_sim, name, _junction_values); }).empty())
@@ -543,7 +566,8 @@ namespace
 
       Simulation _sim;
       Snapshot _snapshot;
-      std::vector<float> _cell_values, _cell_vectors, _junction_values, _tensors;
+      std::vector<float> _cell_values, _cell_vectors, _junction_values, _tensors, _order;
+      std::vector<double> _decay;
       std::vector<int> _ids;
       Snapshot::FlowGrid _grid;
       Snapshot::State _state;
@@ -600,6 +624,8 @@ EMSCRIPTEN_BINDINGS(webvm)
     .function("centres", &Engine::centres)
     .function("cellValues", &Engine::cell_values)
     .function("cellVectors", &Engine::cell_vectors)
+    .function("shapeOrder", &Engine::shape_order)
+    .function("orderDecay", &Engine::order_decay)
     .function("junctionValues", &Engine::junction_values)
     .function("tensors", &Engine::tensors)
     .function("state", &Engine::state)

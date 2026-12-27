@@ -1,6 +1,8 @@
 // A scene is everything needed to set up the page: tissue, mechanics, activity, dynamics, view.
 // Examples, exported files and the page itself all use this one format.
 
+import { ORDER_GRAPHS, PS } from './order.js';
+
 export const FORMAT = 'vertex-model-scene';
 export const VERSION = 1;
 
@@ -30,6 +32,7 @@ export function defaultScene() {
     view: {
       cells: 'shape', junctions: 'plain', map: 'viridis', lineWidth: 1, copies: true, box: true, trails: false,
       centres: false, arrows: 'direction', region: true, flow: 'none', tensors: 'none', square: 3, memory: 5, withShear: false, graph: 'none',
+      p: 2, directors: false, radius: 0,
     },
   };
 }
@@ -48,7 +51,7 @@ export const LIMITS = {
   shear: { amplitude: [1e-6, 2], period: [0.01, 100000], rate: [-10, 10], step: [0.0001, 0.05] },
   flips: { minLength: [0.001, 0.3], newLength: [0.002, 0.5] },
   growth: { rate: [0.001, 10], step: [1.01, 4] },
-  view: { lineWidth: [0, 4], square: [1, 20], memory: [0.1, 1000] },
+  view: { lineWidth: [0, 4], square: [1, 20], memory: [0.1, 1000], radius: [0, 100] },
 };
 
 const CHOICES = {
@@ -58,13 +61,14 @@ const CHOICES = {
   shear: { mode: ['none', 'oscillating', 'steady', 'quasistatic'] },
   view: {
     cells: ['plain', 'shape', 'area', 'perimeter', 'pressure', 'shear', 'energy', 'speed', 'direction', 'sides', 'type', 'myosin', 'alignment',
-      'divergence', 'rotation'],
+      'divergence', 'rotation', 'order'],
     junctions: ['plain', 'tension', 'length', 'myosin'],
     map: ['viridis', 'blues'],
     arrows: ['none', 'direction', 'velocity'],
     flow: ['none', 'arrows', 'tracers'],
     tensors: ['none', 'stress', 'active', 'viscous', 'strain', 'rate', 'rearrangement'],
-    graph: ['none', 'energy', 'shape', 'exchanges', 'msd', 'stress', 'moduli', 'barrier', 'wound', 'elongation'],
+    graph: ['none', 'energy', 'shape', 'exchanges', 'msd', 'stress', 'moduli', 'barrier', 'wound', 'elongation', ...ORDER_GRAPHS],
+    p: PS,
   },
 };
 

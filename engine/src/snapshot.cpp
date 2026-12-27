@@ -6,6 +6,8 @@
 #include <memory>
 #include <stdexcept>
 
+#include "order.hpp"
+
 namespace webvm
 {
 
@@ -136,6 +138,30 @@ namespace webvm
       else
         throw std::invalid_argument("Unknown cell quantity: " + name);
       out.push_back(static_cast<float>(v));
+    }
+  }
+
+  void Snapshot::order(Simulation& sim, double radius, std::vector<float>& out) const
+  {
+    Tissue& t = sim.tissue();
+    std::vector<PAtic> averages;
+    if (radius > 0.0)
+    {
+      std::vector<Vec> centres_now;
+      for (int id : cell_id)
+        centres_now.push_back(t.face(id)->data().rc);
+      averages = OrderField(t).averages(centres_now, radius);
+    }
+    out.clear();
+    for (std::size_t k = 0; k < cell_id.size(); k++)
+    {
+      FH fh = t.face(cell_id[k]);
+      const PAtic order = !averages.empty() ? averages[k] : fh->is_cell() ? shape_order(t, fh) : PAtic();
+      for (const auto& v : order.value)
+      {
+        out.push_back(fh->is_cell() ? static_cast<float>(v.real()) : std::numeric_limits<float>::quiet_NaN());
+        out.push_back(fh->is_cell() ? static_cast<float>(v.imag()) : std::numeric_limits<float>::quiet_NaN());
+      }
     }
   }
 

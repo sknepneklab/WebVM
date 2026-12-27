@@ -1,5 +1,6 @@
 // The graphs of the page and the record of values behind them.
 
+import { BINS, PS, density, showsOrder, strength, subscript } from '../order.js';
 import { shearMode } from '../scene.js';
 import { shownQuantity, unpack } from '../view/colour.js';
 import { h } from './dom.js';
@@ -50,8 +51,16 @@ function shortNames(names) {
   return parts.map((own, i) => own.filter((part) => !parts.every((other) => other.includes(part))).join(', ') || names[i]);
 }
 
-/** The names of the lines, for a graph that has several. */
-export const graphKey = (spec) => spec.key && h('div', { class: 'graph__key' }, ...spec.key.map((name) => h('span', {}, h('i'), name)));
+/** The names of the lines, for a graph that has several. A name can come with its colour, as the name of a variable in the style sheet. */
+export const graphKey = (spec) => spec.key && h('div', { class: 'graph__key' }, ...spec.key.map((entry) => {
+  const [name, colour] = [entry].flat();
+  return h('span', {}, h('i', colour ? { style: `border-color: var(${colour}); border-top-style: solid` } : {}), name);
+}));
+
+/** One line for each p of the order of cell shapes, always in the same colour. */
+const orderKey = (letter) => PS.map((p) => [letter + subscript(p), `--order-${p}`]);
+const orderLines = (letter, line) => PS.map((p, i) => ({ ...line(p, i), label: letter + subscript(p), tone: 3 + i }));
+const orderShown = (app) => showsOrder(app.scene.view);
 
 /** In quasi-static shear there is no time. The strain takes its place. */
 export const clock = (app) => (shearMode(app.scene) === 'quasistatic' ? 'strain' : 'time');
@@ -59,6 +68,54 @@ const against = (app) => ({ xLabel: clock(app), xName: clock(app) });
 const column = (app, name) => app.history.column(name, -Infinity, clock(app));
 
 export const GRAPHS = {
+  density: {
+    label: 'Distribution of the order',
+    key: orderKey('q'),
+    needs: orderShown,
+    make: () => new LineGraph('Distribution of the strength of the order over cells, one line for each p', {
+      xLabel: 'strength of the order', yLabel: 'probability density', xName: 'strength', yName: 'density', least: 1, ends: { x: [0, 1] }, wait: 'No cells yet',
+    }),
+    fill: (graph, app) => {
+      const now = app.frame?.orders;
+      graph.set(now?.n ? orderLines('q', (p, i) => density(now.counts.subarray(i * BINS, (i + 1) * BINS), now.deviation[i], app.frame.status.cells)) : []);
+    },
+  },
+  order: {
+    label: 'Mean order of the cells',
+    key: orderKey('q̄'),
+    needs: orderShown,
+    make: () => new LineGraph('Mean strength of the order over all cells, one line for each p', { xLabel: 'time', yLabel: 'mean strength', xName: 'time', yName: 'mean strength', least: 0.1 }),
+    fill: (graph, app) => graph.set(orderLines('q̄', (p) => column(app, `q${p}`)), against(app)),
+  },
+  pair: {
+    label: 'q₆ against q₂',
+    needs: orderShown,
+    make: () => new LineGraph('Hexatic order against nematic order, one point for each cell', {
+      xLabel: 'nematic order q₂', yLabel: 'hexatic order q₆', xName: 'q₂', yName: 'q₆', ends: { x: [0, 1], y: [0, 1] }, wait: 'No cells yet',
+    }),
+    fill: (graph, app) => {
+      const order = app.frame?.order, ids = app.viewer.geometry.c?.cellId, x = [], y = [], names = [];
+      for (let k = 0; order && k < order.length / 10; k++) {
+        if (Number.isNaN(order[10 * k])) continue;
+        x.push(strength(order, k, 2));
+        y.push(strength(order, k, 6));
+        names.push(`cell ${ids[k]}`);
+      }
+      graph.set([{ x, y, names, cloud: true }]);
+    },
+  },
+  decay: {
+    label: 'Order averaged over circles',
+    key: orderKey('Q̄'),
+    needs: orderShown,
+    make: () => new LineGraph('Strength of the order averaged over circles, against their radius, one line for each p', {
+      xLabel: 'radius of the circles / cell radius', yLabel: 'mean |Q|', xName: 'cell radii', yName: 'mean strength', log: true, wait: 'This tissue is too small',
+    }),
+    fill: (graph, app) => {
+      const { radii = [], strengths = [] } = app.frame?.orders ?? {};
+      graph.set(orderLines('Q̄', (p, i) => ({ x: radii, y: strengths.map((s) => s[i]) })));
+    },
+  },
   energy: {
     label: 'Energy per cell',
     make: () => new LineGraph('Energy per cell against time', { xLabel: 'time', yLabel: 'energy per cell', xName: 'time', yName: 'energy per cell', least: 1e-5 }),
@@ -137,7 +194,8 @@ export function histogram(app) {
   graph.fill = () => {
     const quantity = shownQuantity(app.scene), values = app.frame?.cellValues, kind = app.viewer.geometry.c?.cellKind;
     if (!quantity || quantity.names || !values || values.length !== kind?.length) return graph.set([]);
-    if (app.frame.cells !== app.scene.view.cells) return graph.set([]);              // the colour has just been changed, and the frame is older
+    const { cells: shown, p } = app.scene.view;
+    if (app.frame.cells !== shown || (shown === 'order' && app.frame.p !== p)) return graph.set([]);              // the colour has just been changed, and the frame is older
     const cells = values.filter((v, k) => kind[k] === 0 && Number.isFinite(v)), scale = app.viewer.cellScale, colours = app.viewer.cellTable;
     if (!cells.length || !colours) return graph.set([]);
     let low, high, n;

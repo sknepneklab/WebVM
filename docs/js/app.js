@@ -9,6 +9,7 @@ import { ajmRemarks, ajmScript, ajmTissue } from './ajm.js';
 import { EngineClient } from './engine-client.js';
 import { ShearExperiment } from './experiments/shear.js';
 import { T1Experiment } from './experiments/t1.js';
+import { PS, showsOrder } from './order.js';
 import { clone, defaultScene, readScene, shearMode, tissueOptions } from './scene.js';
 import { $, download, h } from './ui/dom.js';
 import { History } from './ui/graphs.js';
@@ -69,7 +70,7 @@ export class App {
       time: s.time, energy: (atRest ? sheared.energy : s.energy) / s.cells, shape: frame.meanShape, exchanges: s.lastingFlips / s.cells,
       msd: frame.msd / s.cellSize ** 2, woundArea: frame.woundArea / s.cellSize ** 2, flips: s.flips, cells: s.cells, wounds: s.wounds, area: s.meanArea,
       elongation: frame.elongation.total, byNeighbours: frame.elongation.rearranged, byShape: frame.elongation.cells,
-      strain: sheared.strain, shearStress: sheared.stress,
+      strain: sheared.strain, shearStress: sheared.stress, ...Object.fromEntries(PS.map((p, i) => [`q${p}`, frame.meanOrder[i]])),
     });
     this.#prune();
     this.viewer.show(frame);
@@ -158,7 +159,7 @@ export class App {
     }
     if (group === 'view') {
       this.show();
-      if (['cells', 'junctions', 'flow', 'tensors'].includes(key)) this.sidebar.renderPanel();
+      if (['cells', 'junctions', 'flow', 'tensors', 'directors', 'p'].includes(key)) this.sidebar.renderPanel();
       if (key === 'graph') this.emit('graph');
       return;
     }
@@ -203,7 +204,8 @@ export class App {
   async show() {
     const { cells, junction } = this.selection;
     await this.engine.send('show', {
-      ...Object.fromEntries(['cells', 'junctions', 'arrows', 'flow', 'tensors', 'square', 'memory'].map((key) => [key, this.scene.view[key]])),
+      ...Object.fromEntries(['cells', 'junctions', 'arrows', 'flow', 'tensors', 'square', 'memory', 'p', 'radius'].map((key) => [key, this.scene.view[key]])),
+      order: showsOrder(this.scene.view),
       cell: cells.size === 1 ? [...cells][0] : -1, junction,
     });
     this.viewer.invalidate();

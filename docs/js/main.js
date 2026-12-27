@@ -10,8 +10,9 @@ import { updateLegends } from './ui/legend.js';
 import { panels } from './ui/panels.js';
 import { Sidebar } from './ui/sidebar.js';
 import { makeTools } from './tools/index.js';
+import { direction, strength } from './order.js';
 import { usesMyosin } from './scene.js';
-import { shownQuantity } from './view/colour.js';
+import { orderQuantity, shownQuantity } from './view/colour.js';
 
 function start() {
   const app = new App();
@@ -103,7 +104,7 @@ function overPicture(app) {
   let lastLegend = 0;
   app.on('coloured', () => {
     const now = performance.now(), { view, activity } = app.scene;
-    const key = [view.cells, view.junctions, view.map, view.flow, view.tensors, activity.v0 > 0, activity.zeta !== 0, activity.axis, app.viewer.dark].join('|');
+    const key = [view.cells, view.junctions, view.map, view.flow, view.tensors, view.directors, view.p, view.radius > 0, activity.v0 > 0, activity.zeta !== 0, activity.axis, app.viewer.dark].join('|');
     if (key === app.legendKey && app.running && now - lastLegend < 250) return;
     app.legendKey = key;
     lastLegend = now;
@@ -145,6 +146,11 @@ function overPicture(app) {
     const { view } = app.scene, quantity = shownQuantity(app.scene), value = app.frame.cellValues?.[p.cell];
     const rows = [['area', format(area)], ['shape index', (perimeter / Math.sqrt(area)).toFixed(2)], [wound ? 'sides' : 'neighbours', String(points.length)]];
     if (!wound && quantity && Number.isFinite(value) && !['area', 'shape', 'sides'].includes(view.cells)) rows.unshift(quantity.names ? ['', quantity.names[value]] : [quantity.label.toLowerCase(), format(value) + (quantity.unit ?? '')]);
+    const { directors } = app.frame;
+    if (!wound && directors && (view.directors || view.cells === 'order')) {
+      if (view.cells !== 'order') rows.unshift([`${orderQuantity(view).label.toLowerCase()} ${orderQuantity(view).symbol}`, strength(directors, p.cell, view.p).toFixed(2)]);
+      rows.splice(1, 0, ['direction', `${Math.round((180 / Math.PI) * direction(directors, p.cell, view.p))}°`]);
+    }
     box.replaceChildren(h('div', { class: 'hover-card__title' }, wound ? 'Wound' : `Cell ${g.c.cellId[p.cell]}`),
       ...rows.map(([name, text]) => h('div', {}, h('strong', {}, text), ` ${name}`)));
     const { width, height } = app.viewer.camera;

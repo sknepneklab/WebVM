@@ -37,6 +37,7 @@ add_library(webvm STATIC
   engine/src/growth.cpp
   engine/src/integrator_brownian.cpp
   engine/src/myosin.cpp
+  engine/src/order.cpp
   engine/src/region.cpp
   engine/src/relaxer.cpp
   engine/src/shear.cpp
@@ -66,6 +67,7 @@ add_executable(webvm_tests
   engine/tests/test_flow.cpp
   engine/tests/test_mechanics.cpp
   engine/tests/test_nematic.cpp
+  engine/tests/test_order.cpp
   engine/tests/test_robustness.cpp
   engine/tests/test_shear.cpp
   engine/tests/test_topology.cpp

@@ -4,6 +4,7 @@
 // transition) use two hues that meet at that value. Directions use a ramp that
 // ends where it starts. All others use one ramp.
 
+import { PS, P_NAMES, subscript } from '../order.js';
 import { usesMyosin } from '../scene.js';
 
 const hex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16));
@@ -16,12 +17,23 @@ const RAMPS = {
   diverging: ['#2166ac', '#4393c3', '#92c5de', '#d1e5f0', '#f7f7f2', '#fddbc7', '#f4a582', '#d6604d', '#b2182b'],
   pair: ['#d9e2ea', '#d9803f'],
   myosin: ['#e6d6d0', '#e3aca8', '#d87a84', '#c04568', '#8f1650', '#560838'],
+  // From the colour of a plain cell to the colour of this p. Both are also in css/app.css.
+  order2: ['#e6dfcf', '#d99f00'],
+  order3: ['#e6dfcf', '#d9480f'],
+  order4: ['#e6dfcf', '#b3125f'],
+  order5: ['#e6dfcf', '#6a45e0'],
+  order6: ['#e6dfcf', '#3d9ae8'],
 };
 const DARK = {
   blues: ['#1b2a40', '#1d4370', '#1f5ea3', '#2f7dcc', '#5597dd', '#86b8ec', '#bcd9f7', '#e8f3fd'],
   diverging: ['#7db8ea', '#5a93c8', '#47709a', '#3f5270', '#3a3f4a', '#6b4a4c', '#9c5550', '#cf6558', '#f2806e'],
   pair: ['#33414f', '#d9803f'],
   myosin: ['#3a3240', '#6b3956', '#a2446f', '#d36084', '#f0929c', '#ffd6d0'],
+  order2: ['#2b3646', '#d29d00'],
+  order3: ['#2b3646', '#e04e08'],
+  order4: ['#2b3646', '#c82470'],
+  order5: ['#2b3646', '#7658ec'],
+  order6: ['#2b3646', '#3e9ce4'],
 };
 
 /** 256 colours of a ramp, each packed the way WebGL reads four bytes. */
@@ -64,7 +76,14 @@ export const CELL_QUANTITIES = {
   alignment: { label: 'Strength of the axis', symbol: 'S', range: [0, 1], needs: (scene) => scene.activity.zeta !== 0 },
   divergence: { label: 'Spreading', symbol: '∇·v', centre: () => 0, floor: () => 1e-4, note: '0', below: 'converging', above: 'spreading' },
   rotation: { label: 'Rotation', symbol: '∇×v', centre: () => 0, floor: () => 1e-4, note: '0', below: 'clockwise', above: 'counter-clockwise' },
+  order: { label: 'Order of the shape' },                 // stands for one of those below
 };
+
+/** The order for each p, of single cells and averaged over circles. */
+const ORDERS = Object.fromEntries(PS.map((p) => [p, ['q', 'Q'].map((letter) => ({
+  label: `${P_NAMES[p][0].toUpperCase()}${P_NAMES[p].slice(1)} order${letter === 'Q' ? ', averaged' : ''}`, symbol: letter + subscript(p), range: [0, 1], ramp: `order${p}`,
+}))]));
+export const orderQuantity = ({ p, radius }) => ORDERS[p][radius > 0 ? 1 : 0];
 export const JUNCTION_QUANTITIES = {
   tension: { label: 'Junction tension', symbol: 'T', centre: () => 0, floor: (m) => 0.02 * m.kP * Math.sqrt(m.A0), note: '0', below: 'pushes', above: 'pulls' },
   length: { label: 'Junction length', symbol: 'ℓ', zero: true },
@@ -74,7 +93,7 @@ export const JUNCTION_QUANTITIES = {
 const SIDES = { few: 3, many: 9 };
 
 /** The quantity to colour cells by at the moment, if there is any. */
-export const shownQuantity = (scene) => available(CELL_QUANTITIES[scene.view.cells], scene);
+export const shownQuantity = (scene) => (scene.view.cells === 'order' ? orderQuantity(scene.view) : available(CELL_QUANTITIES[scene.view.cells], scene));
 export const shownOnJunctions = (scene) => available(JUNCTION_QUANTITIES[scene.view.junctions], scene);
 const available = (quantity, scene) => (quantity?.needs && !quantity.needs(scene) ? undefined : quantity);
 

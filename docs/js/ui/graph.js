@@ -3,6 +3,7 @@
 // One axis per graph and one measure per axis. Colours come from the style
 // sheet, so both follow the light and dark themes.
 
+import { PS } from '../order.js';
 import { format, h } from './dom.js';
 
 const MARGIN = { left: 58, right: 14, top: 10, bottom: 34 };
@@ -16,10 +17,15 @@ function niceTicks(low, high, about) {
   return ticks;
 }
 
-function decades(low, high) {
-  const ticks = [];
-  for (let e = Math.ceil(Math.log10(low) - 1e-9); e <= Math.floor(Math.log10(high) + 1e-9); e++) ticks.push(10 ** e);
-  return ticks;
+/** Powers of ten, and if the axis is too short for two of them also their multiples by 2 and 5. */
+function logTicks(low, high) {
+  const ticks = (steps) => {
+    const list = [];
+    for (let e = Math.floor(Math.log10(low)); e <= Math.ceil(Math.log10(high)); e++) for (const m of steps) list.push(m * 10 ** e);
+    return list.filter((v) => v >= low * (1 - 1e-9) && v <= high * (1 + 1e-9));
+  };
+  const powers = ticks([1]);
+  return powers.length > 1 ? powers : ticks([1, 2, 5]);
 }
 
 function tickLabel(value) {
@@ -38,7 +44,7 @@ class Plot {
     new ResizeObserver(() => this.draw()).observe(this.element);
     this.canvas.addEventListener('pointermove', (event) => {
       const rect = this.canvas.getBoundingClientRect();
-      this.point(event.clientX - rect.left);
+      this.point(event.clientX - rect.left, event.clientY - rect.top);
     });
     this.canvas.addEventListener('pointerleave', () => this.point(null));
     this.canvas.addEventListener('blur', () => this.point(null));
@@ -50,8 +56,9 @@ class Plot {
     });
   }
 
-  point(x) {
+  point(x, y = null) {
     this.at = x;
+    this.atY = y;
     this.draw();
   }
 
@@ -66,7 +73,7 @@ class Plot {
     const css = getComputedStyle(this.element), token = (name) => css.getPropertyValue(name).trim();
     this.colour = {
       text: token('--fg-2'), faint: token('--fg-3'), grid: token('--border-faint'), axis: token('--border-strong'),
-      tones: [token('--chart-1'), token('--chart-2'), token('--chart-3')], now: token('--chart-1'), other: token('--chart-2'), past: token('--fg-mute'), surface: token('--surface'),
+      tones: [1, 2, 3].map((i) => token(`--chart-${i}`)).concat(PS.map((p) => token(`--order-${p}`))), now: token('--chart-1'), other: token('--chart-2'), past: token('--fg-mute'), surface: token('--surface'),
     };
     this.font = token('--font-sans');
     const ink = this.canvas.getContext('2d');
@@ -152,10 +159,12 @@ class Plot {
 }
 
 /**
- * series: [{ x, y, name, past, tone, dashed, thin, dots, label }]. dots draws points and no line. The pointer reads
- * the last one that is not past, or all that have a label if there are any. tone is the place of the colour, from 0.
- * Series with labels need a key next to the graph.
- * options: xLabel, yLabel, xName, yName, log, reference: { value, name }, mark: { x, name }, least (smallest height of the axis)
+ * series: [{ x, y, name, past, tone, dashed, thin, dots, cloud, label }]. dots draws points and no line, and cloud does
+ * so for many points without order. The pointer reads the last one that is not past, or all that have a label if there
+ * are any, or in a cloud the nearest point. tone is the place of the colour, from 0: three general ones, then one for
+ * each p of the order of cell shapes. Series with labels need a key next to the graph.
+ * options: xLabel, yLabel, xName, yName, log, reference: { value, name }, mark: { x, name }, least (smallest height of the axis),
+ * ends: { x: [0, 1], y: [0, 1] } for axes that do not follow the data
  */
 export class LineGraph extends Plot {
   constructor(label, options) {
@@ -174,13 +183,13 @@ export class LineGraph extends Plot {
     const s = this.series.findLast((item) => !item.past);
     if (!s?.x.length || !this.X) return;
     this.index = Math.max(0, Math.min(s.x.length - 1, (this.index ?? s.x.length - 1) + move * Math.max(1, Math.round(s.x.length / 60))));
-    this.point(this.X(s.x[this.index]));
+    this.point(this.X(s.x[this.index]), this.Y(s.y[this.index]));
   }
 
   draw() {
     const ink = this.begin();
     if (!ink) return;
-    const { log, reference, mark, xLabel, yLabel, xName, yName } = this.options;
+    const { log, reference, mark, ends: fixed, xLabel, yLabel, xName, yName } = this.options;
     const usable = (v) => Number.isFinite(v) && (!log || v > 0);
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const s of this.series)
@@ -191,6 +200,7 @@ export class LineGraph extends Plot {
         y0 = Math.min(y0, s.y[i]);
         y1 = Math.max(y1, s.y[i]);
       }
+    if (fixed?.x && x1 >= x0) [x0, x1] = fixed.x;
     if (!(x1 > x0)) return this.empty(ink, this.options.wait ?? 'Press Run to record');
     if (reference) [y0, y1] = [Math.min(y0, reference.value), Math.max(y1, reference.value)];
     const right = this.width - MARGIN.right, bottom = this.height - MARGIN.bottom;
@@ -199,6 +209,8 @@ export class LineGraph extends Plot {
       y0 = 10 ** Math.floor(Math.log10(y0) + 1e-9);
       y1 = 10 ** Math.ceil(Math.log10(y1) - 1e-9);
       if (y1 <= y0) y1 = 10 * y0;
+    } else if (fixed?.y) {
+      [y0, y1] = fixed.y;
     } else {
       const least = Math.max(this.options.least ?? 0, 1e-12, 1e-6 * Math.max(Math.abs(y0), Math.abs(y1)));
       if (y1 - y0 < least) [y0, y1] = [(y0 + y1 - least) / 2, (y0 + y1 + least) / 2];
@@ -206,9 +218,9 @@ export class LineGraph extends Plot {
       [y0, y1] = [y0 >= 0 && y0 - pad < 0 ? 0 : y0 - pad, y1 + pad];
     }
     const X = (this.X = (v) => MARGIN.left + ((f(v) - f(x0)) / (f(x1) - f(x0))) * (right - MARGIN.left));
-    const Y = (v) => bottom - ((f(v) - f(y0)) / (f(y1) - f(y0))) * (bottom - MARGIN.top);
-    const xTicks = log ? decades(x0, x1) : niceTicks(x0, x1, (right - MARGIN.left) / 60);
-    this.frame(ink, xTicks, log ? decades(y0, y1) : niceTicks(y0, y1, (bottom - MARGIN.top) / 34), X, Y, xLabel, yLabel);
+    const Y = (this.Y = (v) => bottom - ((f(v) - f(y0)) / (f(y1) - f(y0))) * (bottom - MARGIN.top));
+    const xTicks = log ? logTicks(x0, x1) : niceTicks(x0, x1, (right - MARGIN.left) / 60);
+    this.frame(ink, xTicks, log ? logTicks(y0, y1) : niceTicks(y0, y1, (bottom - MARGIN.top) / 34), X, Y, xLabel, yLabel);
 
     if (mark && mark.x > x0 && mark.x < x1) {
       ink.strokeStyle = this.colour.axis;
@@ -235,6 +247,10 @@ export class LineGraph extends Plot {
       ink.setLineDash(s.dashed ? [6, 4] : []);
       ink.beginPath();
       let drawing = false, last = -1;
+      if (s.cloud) {
+        this.cloud(ink, s, X, Y);
+        continue;
+      }
       if (s.dots) {
         for (let i = 0; i < s.x.length; i++) {
           if (!usable(s.x[i]) || !usable(s.y[i])) continue;
@@ -286,6 +302,7 @@ export class LineGraph extends Plot {
       this.tip.hidden = true;
       return;
     }
+    if (s.cloud) return this.readCloud(ink, s, X, Y);
     let best = 0;
     for (let i = 1; i < s.x.length; i++) if (usable(s.x[i]) && Math.abs(X(s.x[i]) - this.at) < Math.abs(X(s.x[best]) - this.at)) best = i;
     if (!usable(s.x[best]) || !usable(s.y[best])) {
@@ -305,6 +322,33 @@ export class LineGraph extends Plot {
       this.dot(ink, x, item === s ? y : Y(item.y[best]), this.colour.tones[item.tone ?? 0]);
     }
     this.showTip(x, MARGIN.top, [...(together.length ? together.map((item) => [format(item.y[best]), item.label]) : [[format(s.y[best]), yName]]), [format(s.x[best]), xName]]);
+  }
+
+  /** Many small points. They let through, so that one can see where they are dense. */
+  cloud(ink, s, X, Y) {
+    ink.fillStyle = this.colour.tones[s.tone ?? 0];
+    ink.globalAlpha = s.x.length > 1000 ? 0.4 : 0.6;
+    ink.beginPath();
+    for (let i = 0; i < s.x.length; i++) {
+      ink.moveTo(X(s.x[i]) + 2, Y(s.y[i]));
+      ink.arc(X(s.x[i]), Y(s.y[i]), 2, 0, 7);
+    }
+    ink.fill();
+    ink.globalAlpha = 1;
+  }
+
+  readCloud(ink, s, X, Y) {
+    let best = -1, least = 15;
+    for (let i = 0; i < s.x.length; i++) {
+      const away = Math.hypot(X(s.x[i]) - this.at, Y(s.y[i]) - this.atY);
+      if (away < least) [best, least] = [i, away];
+    }
+    this.tip.hidden = best < 0;
+    if (best < 0) return;
+    this.index = best;
+    const { xName, yName } = this.options;
+    this.dot(ink, X(s.x[best]), Y(s.y[best]), this.colour.tones[s.tone ?? 0]);
+    this.showTip(X(s.x[best]), MARGIN.top, [[format(s.x[best]), xName], [format(s.y[best]), yName], ...(s.names ? [['', s.names[best]]] : [])]);
   }
 }
 

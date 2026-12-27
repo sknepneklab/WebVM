@@ -49,6 +49,11 @@ namespace webvm
     /*! The velocity is that of the centre, averaged over the last few steps. */
     void cell_vectors(Simulation& sim, const std::string& name, std::vector<float>& out) const;
 
+    //! The p-atic order of the shape of each cell, see order.hpp: real and imaginary part for p = 2, 3, 4, 5 and 6.
+    /*! Wounds get NaN. With a radius above zero, in units of the cell radius, it is the average over a circle around the
+     *  centre of the cell. */
+    void order(Simulation& sim, double radius, std::vector<float>& out) const;
+
     //! One value per junction: length, tension or myosin (mean of its two sides; a side that faces no cell does not count).
     void junction_values(Simulation& sim, const std::string& name, std::vector<float>& out) const;
 

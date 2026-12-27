@@ -4,11 +4,13 @@
 // can never drift apart and frames do not pile up.
 
 import createWebVM from '../engine/webvm.mjs';
-import { Tracker, cellMean, elongation } from './analysis.js';
+import { OrderStatistics, Tracker, cellMean, distanceCorrelation, elongation, meanOrder } from './analysis.js';
 import { Box } from './box.js';
+import { PS, direction, strength } from './order.js';
 import { shearMode, usesMyosin } from './scene.js';
 
 const FLOW_WIDTH = 1.5;            // cell sizes over which the flow is averaged
+const MOST_PAIRED = 1000;          // cells in a test for independence. Its time grows with the square of their number
 const LONGEST_FRAME = 40;          // ms spent stepping before a frame is sent, whatever stepsPerFrame says
 
 let engine = null;
@@ -16,19 +18,21 @@ let running = false;
 let waiting = false;               // a frame is on its way to the page
 let scheduled = false;
 let stepsPerFrame = 10;
-let shown = { cells: 'plain', junctions: 'plain', arrows: 'none', flow: 'none', tensors: 'none', square: 3, memory: 5, cell: -1, junction: -1 };
+let shown = { cells: 'plain', junctions: 'plain', arrows: 'none', flow: 'none', tensors: 'none', square: 3, memory: 5, order: false, p: 2, radius: 0, cell: -1, junction: -1 };
 let applied = {};                  // settings that are not simply sent again with every change, because that would undo changes made by hand
 let sentVersion = -1;
 let tissueNumber = 0;
 let msPerStep = 0.1;
 let settings = null;
 const tracker = new Tracker();
+const orders = new OrderStatistics();
 
 const refuse = (reason) => { if (reason) throw new Error(reason); };
 
 function mark() {
   const { cellId, cellKind } = engine.connectivity();
   tracker.mark(cellId, cellKind, engine.centres(), new Box(engine.status()), engine.status().time);
+  orders.clear();
 }
 
 /** Let every cell push itself so hard that a tissue in which all push the same way moves with speed v0. */
@@ -143,9 +147,19 @@ function sendFrame(extra = {}) {
   }
   frame.positions = take(engine.positions());
   frame.centres = take(engine.centres());
+  const order = engine.shapeOrder(0).slice();
+  frame.meanOrder = meanOrder(order);
+  if (shown.order) {
+    orders.add(order, status.steps);
+    orders.addDecay(() => engine.orderDecay().slice(), status.steps);
+    frame.orders = orders.result();
+    frame.order = order;                               // of each cell, for graphs
+    frame.directors = shown.radius > 0 ? engine.shapeOrder(shown.radius).slice() : order;          // for the picture
+  }
   if (shown.cells !== 'plain') {
     frame.cells = shown.cells;
-    frame.cellValues = take(engine.cellValues(shown.cells));
+    frame.cellValues = shown.cells === 'order' ? Float32Array.from({ length: order.length / 10 }, (_, k) => strength(frame.directors, k, shown.p)) : take(engine.cellValues(shown.cells));
+    frame.p = shown.p;
   }
   if (shown.junctions !== 'plain') frame.junctionValues = take(engine.junctionValues(shown.junctions));
   if (shown.arrows === 'velocity' || (shown.arrows === 'direction' && settings.activity.v0 > 0)) {
@@ -233,6 +247,7 @@ const commands = {
     engine.update();
   },
   show(what) {
+    if (what.order && !shown.order) orders.clear();
     shown = { ...shown, ...what };
     engine.setMemory(shown.memory);
   },
@@ -281,7 +296,19 @@ const commands = {
     if (settings.activity.zeta !== 0) names.push('alignment');
     if (usesMyosin(settings)) names.push('myosin');
     for (const name of names) table[name] = [...engine.cellValues(name)];
+    const order = engine.shapeOrder(0).slice();
+    for (const p of PS) table[`q${p}`] = table.id.map((_, k) => strength(order, k, p));
+    for (const p of PS) table[`angle${p}`] = table.id.map((_, k) => (180 / Math.PI) * direction(order, k, p));
     return table;
+  },
+
+  /** Do two kinds of order of the same cell have anything to do with each other? */
+  independence({ first, second }) {
+    const order = engine.shapeOrder(0).slice(), cells = [];
+    for (let k = 0; k < order.length / 10; k++) if (!Number.isNaN(order[10 * k])) cells.push(k);
+    while (cells.length > MOST_PAIRED) cells.splice(Math.floor(Math.random() * cells.length), 1);
+    const [x, y] = [first, second].map((p) => cells.map((k) => strength(order, k, p)));
+    return { ...distanceCorrelation(x, y), cells: cells.length };
   },
 
   /** Everything another program needs to go on from here. */

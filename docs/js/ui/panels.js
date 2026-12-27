@@ -1,6 +1,7 @@
 // The tabs of the side panel.
 
 import { EXAMPLES } from '../../examples/index.js';
+import { P_NAMES, PS, showsOrder } from '../order.js';
 import { REFERENCES } from '../references.js';
 import { shearMode, usesMyosin } from '../scene.js';
 import { CELL_QUANTITIES, JUNCTION_QUANTITIES, shownQuantity } from '../view/colour.js';
@@ -105,6 +106,17 @@ export function panels(app) {
       mode !== 'none' && h('p', { class: 'help-text' }, 'The box and all vertices are deformed together, and then the vertices move on their own. The copies of the tissue above and below slide past. To begin without strain, press Reset.'));
   }
 
+  /** A button that tests whether q2 and q6 of a cell are related. */
+  function independence() {
+    const result = h('p', { class: 'help-text', role: 'status' });
+    return h('div', {}, h('div', { class: 'action-row action-row--single' }, button('Are they related?', () => app.try(async () => {
+      const { value, p, cells } = await app.engine.send('independence', { first: 2, second: 6 });
+      result.textContent = Number.isNaN(value) ? 'All cells have the same order, so there is nothing to compare.'
+        : `Distance correlation ${value.toFixed(2)} from ${cells} cells. It is 0 for unrelated quantities and 1 if one follows from the other. `
+          + `Of random pairings of the same values, ${p < 0.01 ? 'fewer than 1' : Math.round(100 * p)} in 100 come out at least as high.`;
+    }))), result);
+  }
+
   /** Starts or stops the measurement of G' and G'' over many frequencies. */
   function sweepButton() {
     const element = h('div', { class: 'action-row action-row--single' });
@@ -177,6 +189,11 @@ export function panels(app) {
         select('view', 'arrows', 'Arrows on cells', [['none', 'None'], ['direction', 'Direction of the push'], ['velocity', 'Velocity']]),
         app.scene.tissue.boundary === 'periodic' && checkbox('view', 'box', 'Periodic box'),
         app.scene.tissue.boundary === 'periodic' && checkbox('view', 'copies', 'Periodic copies')),
+      section('Order of the cell shapes',
+        choice('view', 'p', 'Symmetry <i>p</i>', PS.map((p) => [p, String(p)])),
+        checkbox('view', 'directors', 'A star in every cell'),
+        slider('view', 'radius', 'Average over circles of', { min: 0, max: 16, step: 0.5, hint: 'In units of the cell radius √(⟨<i>A</i>⟩/π). At 0 every cell shows its own order.' }),
+        h('p', { class: 'help-text', html: `A star has <i>p</i> legs, which point where the ${P_NAMES[app.scene.view.p]} order points. It is as clear as the order is strong. To colour whole cells, choose <b>Order of the shape</b> under Colour.` })),
       section('Flow and deformation',
         select('view', 'flow', 'Flow of the tissue', [['none', 'Not shown'], ['arrows', 'Arrows'], ['tracers', 'Moving tracers']]),
         app.scene.view.flow === 'tracers' && h('p', { class: 'help-text' }, 'Tracers move while the simulation runs. They follow the flow much faster than the cells do.'),
@@ -227,6 +244,23 @@ export function panels(app) {
       mode === 'quasistatic' && h('p', { class: 'help-text' }, 'Very soft tissues can take too long to come to rest. The run then goes on with the next step.')));
     }
 
+    const { view } = app.scene, ordered = showsOrder(view);
+    panel.append(h('section', { class: 'panel-section' }, h('h2', {}, 'Order of the cell shapes'),
+      ...(ordered ? [
+        metrics(app, PS.map((p, i) => [`${P_NAMES[p][0].toUpperCase()}${P_NAMES[p].slice(1)}, <i>q</i><sub>${p}</sub>`, () => {
+          const now = app.frame?.orders;
+          return now?.n ? `${now.mean[i].toFixed(3)} ± ${now.deviation[i].toFixed(3)}` : '—';
+        }])),
+        h('p', { class: 'help-text' }, 'Mean and standard deviation over all cells and all times since the start of the measurement. The distribution below and the averages over circles start at the same time.'),
+        h('div', { class: 'action-row action-row--single' }, button('Start measuring from now', () => app.measureAgain())),
+      ] : [
+        h('p', { class: 'help-text' }, 'How well the outline of a cell fits a line, a triangle, a square, a pentagon or a hexagon.'),
+        h('div', { class: 'action-row action-row--single' }, button('Show it', () => {
+          app.change('view', 'directors', true);
+          app.sidebar.renderPanel();
+        })),
+      ])));
+
     // Filled at once, because no new frame comes while the run is paused
     const show = (element, refresh) => {
       app.shownGraphs.add({ element, refresh });
@@ -247,6 +281,8 @@ export function panels(app) {
       panel.append(h('section', { class: 'panel-section' }, h('h2', {}, spec.label), graph.element, graphKey(spec),
         key === 'moduli' && h('p', { class: 'help-text' }, app.shear.theory() ? 'Points are measured, lines are the theory for a honeycomb. Grey points are from the settings before.' : 'Grey points are from the settings before.'),
         key === 'moduli' && sweepButton(),
+        key === 'pair' && independence(),
+        key === 'decay' && h('p', { class: 'help-text', html: 'If neighbours pointed in unrelated directions, the lines would fall like 1/<i>R</i>. For <i>p</i> = 3 and 5 they fall faster, because the two cells at a side cancel each other there.' }),
         key === 'msd' && h('div', { class: 'action-row action-row--single' }, button('Start measuring from now', () => app.measureAgain()))));
       show(graph.element, () => spec.fill(graph, app));
     }
@@ -351,10 +387,15 @@ export function panels(app) {
       h('h3', {}, 'Flow and deformation'),
       rich('p', 'Cells jiggle much faster than the tissue flows. The flow is therefore an average over time and over the cells nearby.'),
       rich('p', 'To measure deformation, the centres of neighbouring cells are joined by links <b>ℓ</b>. The mean <b>M</b> = ⟨<b>ℓ</b>⊗<b>ℓ</b>⟩ describes how long links are in each direction, and ½ log <b>M</b> gives the strain of the cells. Links that stretch or turn tell how fast the tissue deforms. Links that appear or disappear tell how much of this is due to rearrangements.'),
+      h('h3', {}, 'Order of the cell shapes'),
+      rich('p', 'How much does a cell look like a hexagon, and which way does it point? Take the normals of its outline, weight each by the length of its side, and ask how well they repeat after 1/<i>p</i> of a full turn:'),
+      rich('p', '<i>ψ<sub>p</sub></i> = Σ<sub>sides</sub> <i>ℓ</i> e<sup>i<i>pθ</i></sup> / Σ<sub>sides</sub> <i>ℓ</i>,&emsp;<i>q<sub>p</sub></i> = |<i>ψ<sub>p</sub></i>|', { class: 'equation' }),
+      rich('p', 'Here <i>ℓ</i> is the length of a side and <i>θ</i> the angle of its normal. These numbers are the irreducible parts of <b>Minkowski tensors</b>. The strength <i>q<sub>p</sub></i> lies between 0 and 1. A regular polygon with <i>p</i> sides has <i>q<sub>p</sub></i> = 1, and its star points to its corners. For <i>p</i> = 2 the star is a line along the longer direction of the cell. No cell can reach <i>q</i><sub>2</sub> = 1, because it would have no area. A small change of the outline changes these numbers only a little, even if a side appears or disappears.'),
+      rich('p', 'The average <i>Q<sub>p</sub></i> over a circle takes the directions into account: neighbours that point in different directions cancel.'),
       h('h3', {}, 'Tension and pressure'),
       rich('p', `Each of the two cells next to a junction pulls on it with 2${kP}(<i>P</i> − <i>P</i><sub>0</sub>). The junction tension is the sum. It is positive if the junction pulls its ends together. The active stress is not part of it. Pressure is positive if a cell pushes outwards.`),
     ));
-    panel.append(sources('About vertex models', ['farhadifar2007', 'fletcher2014', 'alt2017', 'lin2023', 'sknepnek2023', 'graner2008']));
+    panel.append(sources('About vertex models', ['farhadifar2007', 'fletcher2014', 'alt2017', 'lin2023', 'sknepnek2023', 'graner2008', 'happel2025']));
   }
 
   function sources(title, keys) {

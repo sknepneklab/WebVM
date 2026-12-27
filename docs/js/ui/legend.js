@@ -1,15 +1,19 @@
 // The colour bars on the picture, and the same bars in an exported picture.
 
-import { shownOnJunctions, shownQuantity, unpack } from '../view/colour.js';
+import { ColourScale, orderQuantity, ramp, shownOnJunctions, shownQuantity, unpack } from '../view/colour.js';
 import { TENSORS } from '../view/fields.js';
 import { shearMode } from '../scene.js';
 import { $, format, h } from './dom.js';
 
 /** What is coloured at the moment: [{ quantity, scale, colours, line }]. */
 function active(app) {
-  const { viewer } = app, list = [];
+  const { viewer } = app, { view } = app.scene, list = [];
   if (viewer.cellTable) list.push({ quantity: shownQuantity(app.scene), scale: viewer.cellScale, colours: viewer.cellTable });
   if (viewer.junctionTable) list.push({ quantity: shownOnJunctions(app.scene), scale: viewer.junctionScale, colours: viewer.junctionTable, line: true });
+  if (view.directors && !viewer.cellTable) {
+    const quantity = orderQuantity(view), scale = Object.assign(new ColourScale(), { quantity, low: 0, high: 1 });
+    list.push({ quantity, scale, colours: ramp(quantity.ramp, viewer.dark) });
+  }
   return list;
 }
 
@@ -18,6 +22,10 @@ function scales(app) {
   const { view } = app.scene, { fields } = app.viewer, list = [];
   if (fields.hasFlow && view.flow !== 'none')
     list.push({ title: `Flow of the tissue${shearMode(app.scene) !== 'none' && !view.withShear ? ', less the shear' : ''}`, text: fields.flow.still ? 'nothing moves yet' : `${view.flow === 'arrows' ? 'longest arrows' : 'fastest'}: speed about ${format(fields.flow.unit.value, 2)}` });
+  if (view.directors && app.viewer.cellTable && view.cells !== 'order') {
+    const { label, symbol } = orderQuantity(view);
+    list.push({ title: `Stars: ${label.toLowerCase()} ${symbol}`, text: 'the clearer, the stronger' });
+  }
   if (fields.hasTensors && view.tensors !== 'none')
     list.push({ title: TENSORS[view.tensors].label, text: fields.tensors.none ? 'nothing to show yet' : `longest bars: about ${format(fields.tensors.unit.value, 2)}` });
   return list;

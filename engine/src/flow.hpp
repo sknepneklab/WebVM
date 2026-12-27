@@ -14,6 +14,7 @@
 
 #include <vector>
 
+#include "bins.hpp"
 #include "tissue.hpp"
 
 namespace webvm
@@ -79,18 +80,16 @@ namespace webvm
 
     private:
 
-      struct Entry
+      struct Cell
       {
-        Vec r, v;
+        Vec v;
         double area;
       };
 
-      const Box _box;
-      const double _width, _reach;
-      int _nx = 1, _ny = 1;
-      Vec _corner;
-      double _dx = 1.0, _dy = 1.0;
-      std::vector<std::vector<Entry>> _bins;
+      static std::vector<Bins<Cell>::Point> cells(Tissue& tissue, const Flow& flow);
+
+      const double _width;
+      const Bins<Cell> _bins;
   };
 
 }

@@ -5,6 +5,7 @@
 // legend says what the longest arrow or bar stands for.
 
 import { Box } from '../box.js';
+import { direction, strength } from '../order.js';
 
 const TRACERS = { least: 300, most: 1500, perCell: 1, trail: 14, speed: 3.5 };       // speed: cell sizes per second for the fastest
 
@@ -220,6 +221,41 @@ class Tensors {
   }
 }
 
+/**
+ * The order of the shape of each cell as a star with p legs. They point in the directions of the order, all stars are
+ * equally large, and the weaker the order the more a star fades. On plain cells every p has a colour of its own.
+ */
+function drawDirectors(ink, camera, theme, { order, centres, p, cellSize, plain }) {
+  const size = camera.scale * cellSize, leg = 0.33 * size, bands = 20, width = Math.max(1, Math.min(6, 0.085 * size));
+  if (leg < 2) return;
+  const cells = Array.from({ length: bands + 1 }, () => []);
+  for (let k = 0; k < centres.length / 2; k++) {
+    const q = strength(order, k, p);
+    if (q >= 0) cells[Math.min(bands, Math.round(q * bands))].push(k);                  // leaves out NaN, that is wounds
+  }
+  ink.lineCap = 'round';
+  cells.forEach((ks, band) => {
+    if (!band || !ks.length) return;
+    ink.beginPath();
+    for (const k of ks) {
+      const angle = direction(order, k, p), [x, y] = camera.toScreen(centres[2 * k], centres[2 * k + 1]);
+      for (let i = 0; i < p; i++) {
+        const a = angle + (2 * Math.PI * i) / p;
+        ink.moveTo(x, y);
+        ink.lineTo(x + leg * Math.cos(a), y - leg * Math.sin(a));
+      }
+    }
+    if (!plain) {
+      ink.strokeStyle = theme.paper((0.6 * band) / bands);
+      ink.lineWidth = 1.9 * width;
+      ink.stroke();
+    }
+    ink.strokeStyle = plain ? theme.order[p](band / bands) : theme.ink(band / bands);
+    ink.lineWidth = width;
+    ink.stroke();
+  });
+}
+
 /** What the viewer needs of all this: keep up with the frames and draw. */
 export class Fields {
   constructor() {
@@ -245,10 +281,13 @@ export class Fields {
     } else this.flow.tracers = [];
     if (frame.tensors) this.tensors.update(frame.tensors, frame.tensorKind, (view.square > 1 ? view.square : 1) * cellSize);
     this.hasTensors = !!frame.tensors;
+    this.directors = frame.directors && { order: frame.directors, centres: frame.centres, cellSize };
   }
 
-  draw(ink, camera, theme, view) {
+  /** plain: are the cells drawn without colours? */
+  draw(ink, camera, theme, view, plain) {
     ink.save();
+    if (view.directors && this.directors) drawDirectors(ink, camera, theme, { ...this.directors, p: view.p, plain });
     if (this.hasTensors && view.tensors !== 'none') this.tensors.draw(ink, camera, theme);
     if (this.hasFlow && view.flow === 'arrows') this.flow.drawArrows(ink, camera, theme);
     if (this.hasFlow && view.flow === 'tracers') this.flow.drawTracers(ink, camera, theme);

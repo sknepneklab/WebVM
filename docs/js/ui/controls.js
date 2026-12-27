@@ -4,6 +4,7 @@ import { LIMITS } from '../scene.js';
 import { format, h } from './dom.js';
 
 let counter = 0;
+const plain = (label) => label.replace(/<[^>]*>/g, '');           // for screen readers
 
 /** Each control reads app.scene[group][key] and reports changes to app.change(group, key, value). */
 export function controls(app) {
@@ -14,7 +15,7 @@ export function controls(app) {
     const [least, most] = LIMITS[group][key], id = `control-${++counter}`;
     const clean = (value) => Math.min(most, Math.max(least, value));
     const range = h('input', { type: 'range', id, min: String(min), max: String(max), step: String(step) });
-    const field = h('input', { type: 'number', min: String(least), max: String(most), step: 'any', 'aria-label': label });
+    const field = h('input', { type: 'number', min: String(least), max: String(most), step: 'any', 'aria-label': plain(label) });
     const display = (value) => {
       range.value = String(value);
       field.value = String(+Number(value).toPrecision(6));
@@ -52,8 +53,8 @@ export function controls(app) {
   /** Two or three choices side by side. */
   function choice(group, key, label, options) {
     return h('div', { class: 'control' },
-      h('div', { class: 'control__label' }, label),
-      h('div', { class: 'segmented', role: 'group', 'aria-label': label },
+      h('div', { class: 'control__label' }, h('span', { html: label })),
+      h('div', { class: 'segmented', role: 'group', 'aria-label': plain(label) },
         ...options.map(([value, text]) => h('button', {
           type: 'button', class: 'segmented__option', 'aria-pressed': String(read(group, key) === value),
           onclick: () => app.change(group, key, value),

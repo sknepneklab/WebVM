@@ -7,6 +7,11 @@
   --chart-3: #1c8a6a;
   --active-region: #b8431a;
   --cell-plain: #e6dfcf;
+  --order-2: #d99f00;            /* the order of cell shapes, one colour for each p */
+  --order-3: #d9480f;
+  --order-4: #b3125f;
+  --order-5: #6a45e0;
+  --order-6: #3d9ae8;
   --cell-wound: #f8f5ee;
 }
 
@@ -16,6 +21,11 @@
   --chart-3: #2fa585;
   --active-region: #f08a4b;
   --cell-plain: #2b3646;
+  --order-2: #d29d00;
+  --order-3: #e04e08;
+  --order-4: #c82470;
+  --order-5: #7658ec;
+  --order-6: #3e9ce4;
   --cell-wound: #0b1119;
 }
 

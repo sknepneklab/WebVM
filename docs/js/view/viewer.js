@@ -3,6 +3,7 @@
 // WebGL draws cells and junctions. A 2D canvas above it holds everything else:
 // the box, trails, the selection and whatever the current tool wants to show.
 
+import { PS } from '../order.js';
 import { Camera } from './camera.js';
 import { Geometry } from './geometry.js';
 import { Painter } from './gl.js';
@@ -60,6 +61,7 @@ export class Viewer {
       ink: (a) => text(ink, a), ember: (a) => text(ember, a), paper: (a) => text(paper, a), danger: (a) => text(danger, a),
       lose: css.getPropertyValue('--chart-1').trim(), gain: css.getPropertyValue('--chart-2').trim(),
       active: css.getPropertyValue('--active-region').trim(),
+      order: Object.fromEntries(PS.map((p) => [p, read(`--order-${p}`)]).map(([p, rgb]) => [p, (a) => text(rgb, a)])),
     };
     this.invalidate();
   }
@@ -239,7 +241,7 @@ export class Viewer {
     if (view.trails) this.#drawTrails();
     if (view.centres) this.#drawCentres();
     if (this.frame.cellVectors) this.#drawArrows();
-    this.fields.draw(ink, camera, this.theme, view);
+    this.fields.draw(ink, camera, this.theme, view, !this.cellTable);
     for (const paint of this.painters) paint(ink, this);
     this.app.emit('coloured');
   }

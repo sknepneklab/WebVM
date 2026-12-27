@@ -147,6 +147,58 @@ for (const boundary of ['periodic', 'open']) {
   engine.delete();
 }
 
+// The order of cell shapes: strengths between 0 and 1, exact in a honeycomb, none for wounds.
+{
+  const honeycomb = make({ boundary: 'periodic', cells: 100, lattice: 'hexagonal' });
+  for (const radius of [0, 4]) {
+    const order = honeycomb.shapeOrder(radius).slice(), n = honeycomb.connectivity().cellId.length;
+    assert.equal(order.length, 10 * n);
+    for (let k = 0; k < n; k++)
+      for (let p = 2; p <= 6; p++)
+        assert.ok(Math.abs(Math.hypot(order[10 * k + 2 * (p - 2)], order[10 * k + 2 * (p - 2) + 1]) - (p === 6 ? 1 : 0)) < 1e-4);
+  }
+  const decay = honeycomb.orderDecay().slice();
+  assert.ok(decay.length > 0 && decay.length % 6 === 0);
+  for (let k = 0; k < decay.length; k += 6) assert.ok(decay[k] >= 2 && decay[k + 1] < 1e-4 && Math.abs(decay[k + 5] - 1) < 1e-4);
+  honeycomb.delete();
+
+  const engine = make({ boundary: 'open', cells: 200, seed: 3 });
+  assert.equal(engine.ablateCells([engine.connectivity().cellId[0]]), '');
+  const { cellKind } = engine.connectivity(), order = engine.shapeOrder(0);
+  assert.equal(order.length, 10 * cellKind.length);
+  assert.ok(order.every((v, i) => (cellKind[Math.floor(i / 10)] === 1 ? Number.isNaN(v) : Math.abs(v) <= 1)));
+  engine.delete();
+}
+
+// The page's statistics for them.
+{
+  const { OrderStatistics, distanceCorrelation, meanOrder } = await import('../../docs/js/analysis.js');
+  const { BINS, density } = await import('../../docs/js/order.js');
+  let seed = 1;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const x = Array.from({ length: 300 }, random), y = Array.from({ length: 300 }, random);
+  const same = distanceCorrelation(x, x, 99, random), apart = distanceCorrelation(x, y, 99, random), bent = distanceCorrelation(x, x.map((v) => (v - 0.5) ** 2), 99, random);
+  assert.ok(Math.abs(same.value - 1) < 1e-9 && same.p === 0.01);
+  assert.ok(apart.value < 0.15 && apart.p > 0.05);
+  assert.ok(bent.value > 0.4 && bent.p === 0.01);                 // no linear correlation, but not independent
+
+  // Two cells and a wound, all with q in the real parts.
+  const cells = Float32Array.from([[0.2, 0.4], [0.6, 0.8], [NaN, NaN]].flatMap(([a, b]) => [a, 0, a, 0, a, 0, a, 0, b, 0]));
+  assert.ok(Math.abs(meanOrder(cells)[0] - 0.4) < 1e-6 && Math.abs(meanOrder(cells)[4] - 0.6) < 1e-6);
+  const statistics = new OrderStatistics();
+  statistics.add(cells, 10);
+  statistics.add(cells, 10);                                       // the same instant again
+  statistics.add(cells, 20);
+  const { n, mean, deviation, counts } = statistics.result();
+  assert.equal(n, 4);
+  assert.ok(Math.abs(mean[0] - 0.4) < 1e-6 && Math.abs(deviation[0] - 0.2) < 1e-6);
+  for (let i = 0; i < 5; i++) {
+    const { x: at, y: height } = density(counts.subarray(i * BINS, (i + 1) * BINS), deviation[i], 2);
+    const area = height.reduce((sum, h, k) => sum + (k ? (h + height[k - 1]) * (at[k] - at[k - 1]) / 2 : 0), 0);
+    assert.ok(Math.abs(area - 1) < 0.01);
+  }
+}
+
 // A cut changes the connectivity, and the wound closes.
 {
   const engine = make({ boundary: 'open', cells: 150, seed: 1 });
